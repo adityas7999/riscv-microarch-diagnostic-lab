@@ -29,10 +29,80 @@ export interface CycleHardwareState {
   memory?: Record<string, number>;
   activeForwarding?: string[];
   detectedDependencies?: string[];
+  forwardingControl?: {
+    forwardA: 'NONE' | 'EX_MEM' | 'MEM_WB';
+    forwardB: 'NONE' | 'EX_MEM' | 'MEM_WB';
+    events: Array<{
+      source: 'EX_MEM' | 'MEM_WB';
+      operand: 'rs1' | 'rs2';
+      register: number;
+      value: number;
+      producerText: string;
+      label: string;
+    }>;
+  };
+  dependencyDetails?: Array<{
+    register: number;
+    operand: 'rs1' | 'rs2';
+    producerStage: 'EX' | 'MEM';
+    producerText: string;
+    isLoadProducer: boolean;
+    resolvedByForwarding: boolean;
+  }>;
+  stallInfo?: {
+    stalled: boolean;
+    stallType: string;
+    bubbleInserted: boolean;
+    reason?: string;
+  };
+  branchPredictionFetch?: {
+    branchPc: number;
+    predictedTaken: boolean;
+    predictedTargetPc: number;
+    fallThroughPc: number;
+    predictedNextPc: number;
+    strategy: string;
+    stateAtFetch: string;
+    stateLabelAtFetch: string;
+  };
+  branchResolution?: {
+    branchPc: number;
+    branchPcHex: string;
+    instText: string;
+    strategy: string;
+    predictedTaken: boolean;
+    actualTaken: boolean;
+    correct: boolean;
+    rs1?: number;
+    rs2?: number;
+    rs1Val?: number;
+    rs2Val?: number;
+    comparison?: string;
+    stateBefore: string;
+    stateAfter: string;
+    predictedNextPc: number;
+    actualNextPc: number;
+    flushedInstructions: number;
+    penaltyCycles: number;
+  };
+  branchPredictorTable?: Array<{
+    pc: number;
+    pcHex: string;
+    instText?: string;
+    strategy: string;
+    state: string;
+    stateLabel: string;
+    predictedTaken: boolean;
+    executions: number;
+    correctCount: number;
+    mispredictCount: number;
+    lastActualTaken: boolean | null;
+  }>;
 }
 
 export interface InstructionMatrixRow {
   instruction: string;
+  isBubbleRow?: boolean;
   stages: Record<number, {
     stage: PipelineStage | 'STALL' | 'FLUSH' | 'FREEZE' | 'NOP' | '-';
     rawText: string;
@@ -61,6 +131,8 @@ export interface Scenario {
   matrixRows?: InstructionMatrixRow[];
   isLiveSimulation?: boolean;
   forwardingEnabled?: boolean;
+  branchPredictionStrategy?: string;
+  branchPredictorInitialState?: string;
   executionStatus?: string;
   recommendedPatchId?: string;
   patchLabel?: string;

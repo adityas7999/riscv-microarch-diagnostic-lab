@@ -15,8 +15,8 @@
 
 /* Subtle scrollbar for execution matrix and assembly viewer */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {

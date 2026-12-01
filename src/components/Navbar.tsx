@@ -9,8 +9,6 @@ interface NavbarProps {
   currentScenario: Scenario;
   onSelectScenario: (scenario: Scenario) => void;
   onSelectCustomMode: () => void;
-  forwardingEnabled: boolean;
-  onChangeForwarding: (enabled: boolean) => void;
   isPlaying: boolean;
   onTogglePlay: () => void;
   currentCycle: number;
@@ -31,8 +29,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentScenario,
   onSelectScenario,
   onSelectCustomMode,
-  forwardingEnabled,
-  onChangeForwarding,
   isPlaying,
   onTogglePlay,
   currentCycle,
@@ -50,26 +46,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header
       id="top-navbar"
-      className="bg-white border-b border-[#E2E8F0] sticky top-0 z-50 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+      className="bg-white border-b border-[#E2E8F0] sticky top-0 z-30 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
     >
       <div className="max-w-[1640px] mx-auto px-4 sm:px-6 py-3 flex items-center justify-between flex-wrap gap-3">
-        {/* Project Identification */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 bg-[#EFF6FF] border border-[#BFDBFE] rounded-md flex items-center justify-center shrink-0 text-[#2563EB]">
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-              <rect x="4" y="4" width="16" height="16" rx="2" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              <rect x="9" y="9" width="6" height="6" rx="1" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3" />
-            </svg>
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-[15px] sm:text-base font-semibold tracking-tight text-[#172033] leading-tight truncate">
-              CPU Microarchitecture Pipeline Simulator
-            </h1>
-            <p className="text-xs text-[#64748B] leading-tight mt-0.5 truncate">
-              Interactive RISC-V RV32I Five-Stage Pipeline Laboratory
-            </p>
-          </div>
+        {/* Page Identification */}
+        <div className="min-w-0">
+          <h1 className="text-[15px] sm:text-base font-semibold tracking-tight text-[#172033] leading-tight truncate">
+            Pipeline Lab
+          </h1>
+          <p className="text-xs text-[#64748B] leading-tight mt-0.5 truncate">
+            Five-Stage RV32I In-Order Execution Workspace
+          </p>
         </div>
 
         {/* Scenario Selector & Simulation Controls */}

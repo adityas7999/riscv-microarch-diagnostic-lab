@@ -1,4 +1,9 @@
 import { evaluateBranch, executeAlu } from './alu';
+import {
+  BranchPredictor,
+  formatBranchPcHex,
+  normalizeInitialStateForStrategy,
+} from './branchPredictor';
 import { decodeInstruction } from './decoder';
 import { resolveForwarding } from './forwardingUnit';
 import { detectDataHazards } from './hazardUnit';
@@ -7,6 +12,10 @@ import { parseAssembly } from './parser';
 import { PerformanceCounterTracker } from './performanceCounters';
 import { RegisterFile } from './registerFile';
 import {
+  BranchFetchPrediction,
+  BranchPredictionStrategy,
+  BranchPredictorInitialState,
+  BranchResolutionEvent,
   CycleRecord,
   DecodedInstruction,
   DetectedDependency,
@@ -95,6 +104,7 @@ export class PipelineEngine {
   private readonly regFile: RegisterFile;
   private readonly dataMem: DataMemory;
   private readonly counters: PerformanceCounterTracker;
+  private readonly branchPredictor: BranchPredictor;
   private readonly basePc: number;
   private readonly maxCycles: number;
   private readonly forwardingEnabled: boolean;
@@ -104,6 +114,7 @@ export class PipelineEngine {
   private status: ExecutionStatus;
   private runtimeError?: string;
   private nextDynamicId: number;
+  private nextBubbleId: number;
   private readonly history: CycleRecord[];
   private readonly instructions: ParsedInstruction[];
 
@@ -116,11 +127,16 @@ export class PipelineEngine {
     this.regFile = new RegisterFile(config.initialRegisters);
     this.dataMem = new DataMemory(config.initialMemory);
     this.counters = new PerformanceCounterTracker();
+    this.branchPredictor = new BranchPredictor(
+      config.branchPredictionStrategy ?? 'always-not-taken',
+      config.branchPredictorInitialState
+    );
 
     this.pc = this.basePc;
     this.regs = createInitialPipelineRegisters();
     this.status = instructions.length === 0 ? 'halted' : 'ready';
     this.nextDynamicId = 1;
+    this.nextBubbleId = 1;
     this.history = [];
   }
 
@@ -169,6 +185,8 @@ export class PipelineEngine {
     let detectedDependencies: DetectedDependency[] = [];
     let forwardingDecision: ForwardingDecision | null = null;
     let activeForwarding: string[] = [];
+    let branchPredictionFetch: BranchFetchPrediction | null = null;
+    let branchResolution: BranchResolutionEvent | null = null;
 
     // -------------------------------------------------------------------------
     // STAGE 5: WB (First half of cycle — register writeback commits before ID read)
@@ -212,6 +230,7 @@ export class PipelineEngine {
       wbSnap = {
         kind: 'bubble',
         dynamicId: null,
+        bubbleId: prev.memWb.bubbleId ?? null,
         pc: null,
         instText: 'NOP',
         status: 'Bubble',
@@ -290,10 +309,14 @@ export class PipelineEngine {
         details: memDetails,
       };
     } else if (prev.exMem.kind === 'bubble') {
-      nextMemWb = emptyMemWb('bubble', null, prev.exMem.note);
+      nextMemWb = {
+        ...emptyMemWb('bubble', null, prev.exMem.note),
+        bubbleId: prev.exMem.bubbleId ?? null,
+      };
       memSnap = {
         kind: 'bubble',
         dynamicId: null,
+        bubbleId: prev.exMem.bubbleId ?? null,
         pc: null,
         instText: 'NOP',
         status: 'Bubble',
@@ -326,8 +349,8 @@ export class PipelineEngine {
     // -------------------------------------------------------------------------
     let nextExMem: EXMEMRegister;
     let exSnap: StageTraceSnapshot;
-    let branchTakenInEx = false;
-    let branchTargetPc = 0;
+    let branchMispredictedInEx = false;
+    let correctBranchNextPc = 0;
 
     if (prev.idEx.kind === 'instruction' && prev.idEx.decoded) {
       const dec = prev.idEx.decoded;
@@ -356,10 +379,63 @@ export class PipelineEngine {
       const fwdNote = hasFwd ? activeForwarding.join('; ') : undefined;
 
       if (control.branch) {
-        const taken = evaluateBranch(dec.inst.opcode, effectiveRs1Val, effectiveRs2Val);
-        const target = (dec.inst.branchTargetPc ?? (dec.inst.pc + dec.imm)) >>> 0;
-        branchTakenInEx = taken;
-        branchTargetPc = target;
+        const actualTaken = evaluateBranch(dec.inst.opcode, effectiveRs1Val, effectiveRs2Val);
+        const targetPc = (dec.inst.branchTargetPc ?? (dec.inst.pc + dec.imm)) >>> 0;
+        const fallThroughPc = (dec.inst.pc + 4) >>> 0;
+        const resolvedNextPc = actualTaken ? targetPc : fallThroughPc;
+
+        const pred: BranchFetchPrediction = prev.idEx.branchPrediction ?? {
+          branchPc: dec.inst.pc,
+          predictedTaken: false,
+          predictedTargetPc: targetPc,
+          fallThroughPc,
+          predictedNextPc: fallThroughPc,
+          strategy: this.branchPredictor.strategy,
+          stateAtFetch: 'ALWAYS_NOT_TAKEN',
+          stateLabelAtFetch: 'Static: Always Not Taken',
+        };
+
+        const isCorrect = pred.predictedTaken === actualTaken;
+        const mispredicted = !isCorrect;
+        const penaltyCycles = mispredicted ? 2 : 0;
+
+        branchMispredictedInEx = mispredicted;
+        correctBranchNextPc = resolvedNextPc;
+
+        const predictorUpdate = this.branchPredictor.update(
+          dec.inst.pc,
+          actualTaken,
+          pred.predictedTaken,
+          dec.inst.text
+        );
+        this.counters.recordBranchOutcome(isCorrect, 2);
+
+        const opSymbol = dec.inst.opcode === 'BEQ' ? '==' : '!=';
+        const rs2Reg = dec.rs2 ?? 0;
+        const comparison = `x${dec.rs1} (${effectiveRs1Val}) ${opSymbol} x${rs2Reg} (${effectiveRs2Val}) -> ${
+          actualTaken ? 'True (Taken)' : 'False (Not Taken)'
+        }`;
+
+        branchResolution = {
+          branchPc: dec.inst.pc,
+          branchPcHex: formatBranchPcHex(dec.inst.pc),
+          instText: dec.inst.text,
+          strategy: this.branchPredictor.strategy,
+          predictedTaken: pred.predictedTaken,
+          actualTaken,
+          correct: isCorrect,
+          rs1: dec.rs1,
+          rs2: rs2Reg,
+          rs1Val: effectiveRs1Val,
+          rs2Val: effectiveRs2Val,
+          comparison,
+          stateBefore: predictorUpdate.stateBeforeLabel,
+          stateAfter: predictorUpdate.stateAfterLabel,
+          predictedNextPc: pred.predictedNextPc,
+          actualNextPc: resolvedNextPc,
+          flushedInstructions: 0,
+          penaltyCycles,
+        };
 
         nextExMem = {
           kind: 'instruction',
@@ -367,24 +443,36 @@ export class PipelineEngine {
           decoded: dec,
           aluResult: 0,
           rs2Val: effectiveRs2Val,
-          branchTaken: taken,
-          branchTargetPc: target,
+          branchTaken: actualTaken,
+          branchTargetPc: targetPc,
         };
 
-        const opSymbol = dec.inst.opcode === 'BEQ' ? '==' : '!=';
         const fwdPrefix = hasFwd ? `[Fwd: ${activeForwarding.join(', ')}] ` : '';
+        const predTag = pred.predictedTaken ? 'Pred T' : 'Pred NT';
+        const actualTag = actualTaken ? 'Actual T' : 'Actual NT';
+
         exSnap = {
           kind: 'instruction',
           dynamicId: prev.idEx.dynamicId,
           pc: dec.inst.pc,
           instText: `${dec.inst.text}${hasFwd ? ` (fwd ${fwdRegsSummary})` : ''} ${
-            taken ? '(Taken)' : '(Not Taken)'
+            actualTaken ? '(Taken)' : '(Not Taken)'
           }`,
-          status: taken ? 'Branch Taken' : hasFwd ? 'Forwarding Active' : 'Branch Not Taken',
-          details: `${fwdPrefix}${effectiveRs1Val} ${opSymbol} ${effectiveRs2Val} -> ${
-            taken ? `Redirect ${formatHex32(target)}` : 'Continue PC+4'
+          status: mispredicted
+            ? 'Mispredicted'
+            : hasFwd
+            ? 'Forwarding Active'
+            : actualTaken
+            ? 'Pred Hit (Taken)'
+            : 'Pred Hit (NT)',
+          details: `${fwdPrefix}${predTag} / ${actualTag} (${effectiveRs1Val} ${opSymbol} ${effectiveRs2Val}) -> ${
+            mispredicted
+              ? `Mispredict! Redirect ${formatHex32(resolvedNextPc)}`
+              : 'Correct Prediction'
           }`,
-          extraBadge: taken ? 'Flush Path' : fwdBadge,
+          extraBadge: mispredicted
+            ? 'Mispredict · Flush'
+            : fwdBadge ?? (actualTaken ? 'Pred Hit (T)' : 'Pred Hit (NT)'),
           hasForwarding: hasFwd,
           forwardingNote: fwdNote,
         };
@@ -423,10 +511,14 @@ export class PipelineEngine {
         };
       }
     } else if (prev.idEx.kind === 'bubble') {
-      nextExMem = emptyExMem('bubble', null, prev.idEx.note);
+      nextExMem = {
+        ...emptyExMem('bubble', null, prev.idEx.note),
+        bubbleId: prev.idEx.bubbleId ?? null,
+      };
       exSnap = {
         kind: 'bubble',
         dynamicId: null,
+        bubbleId: prev.idEx.bubbleId ?? null,
         pc: null,
         instText: 'NOP',
         status: 'Bubble',
@@ -463,8 +555,8 @@ export class PipelineEngine {
     let idSnap: StageTraceSnapshot;
     let ifSnap: StageTraceSnapshot;
 
-    if (branchTakenInEx) {
-      // EX-stage taken branch overrides ID/IF: squash speculative instructions in ID and IF
+    if (branchMispredictedInEx) {
+      // EX-stage branch misprediction overrides ID/IF: squash wrong-path younger instructions
       if (prev.ifId.kind === 'instruction' && prev.ifId.inst) {
         flushedCount++;
         nextIdEx = emptyIdEx('flush', prev.ifId.dynamicId, `${prev.ifId.inst.text} squashed`);
@@ -474,7 +566,7 @@ export class PipelineEngine {
           pc: prev.ifId.inst.pc,
           instText: prev.ifId.inst.text,
           status: 'Decoding',
-          details: 'Speculative decode (squashed next cycle)',
+          details: 'Wrong-path decode (squashed next cycle)',
         };
       } else if (prev.ifId.kind === 'flush') {
         nextIdEx = emptyIdEx('bubble', null, 'Flushed slot drain');
@@ -509,7 +601,7 @@ export class PipelineEngine {
           pc: specFetched.pc,
           instText: specFetched.text,
           status: 'Speculative Fetch',
-          details: `PC: ${formatHex32(specFetched.pc)} (squashed next cycle)`,
+          details: `PC: ${formatHex32(specFetched.pc)} (wrong path squashed next cycle)`,
         };
       } else {
         nextIfId = emptyIfId('idle');
@@ -519,17 +611,20 @@ export class PipelineEngine {
           pc: null,
           instText: '-',
           status: 'Idle',
-          details: 'Redirecting PC to branch target',
+          details: `Redirecting PC to ${formatHex32(correctBranchNextPc)}`,
         };
       }
 
       if (flushedCount > 0) {
         this.counters.incrementFlushes(flushedCount);
       }
+      if (branchResolution) {
+        branchResolution.flushedInstructions = flushedCount;
+      }
 
-      nextPc = branchTargetPc;
+      nextPc = correctBranchNextPc;
     } else {
-      // No taken branch in EX: decode prev.ifId and run Hazard Detection Unit
+      // No misprediction in EX: decode prev.ifId and run Hazard Detection Unit
       let decodedInId: DecodedInstruction | null = null;
       if (prev.ifId.kind === 'instruction' && prev.ifId.inst) {
         decodedInId = decodeInstruction(prev.ifId.inst);
@@ -555,7 +650,11 @@ export class PipelineEngine {
           ? `Load-use hazard on x${hazard.stallRegister} (LW in EX)`
           : `RAW hazard on x${hazard.stallRegister} (producer in ${hazard.stallProducerStage})`;
 
-        nextIdEx = emptyIdEx('bubble', null, `${hazardLabel} bubble (waiting on x${hazard.stallRegister})`);
+        const bId = this.nextBubbleId++;
+        nextIdEx = {
+          ...emptyIdEx('bubble', null, `${hazardLabel} bubble (waiting on x${hazard.stallRegister})`),
+          bubbleId: bId,
+        };
         nextIfId = prev.ifId;
         nextPc = prevPc;
 
@@ -589,6 +688,7 @@ export class PipelineEngine {
             decoded: decodedInId,
             rs1Val,
             rs2Val,
+            branchPrediction: prev.ifId.branchPrediction,
           };
 
           const detailParts = [`rs1=x${decodedInId.rs1} (${rs1Val})`];
@@ -652,25 +752,62 @@ export class PipelineEngine {
           };
         }
 
-        // IF fetches instruction at prevPc
+        // IF fetches instruction at prevPc and predicts branch direction if BEQ / BNE
         const fetched = this.instMem.fetch(prevPc);
         if (fetched) {
           const dynId = this.nextDynamicId++;
-          nextIfId = {
-            kind: 'instruction',
-            dynamicId: dynId,
-            inst: fetched,
-          };
-          nextPc = (prevPc + 4) >>> 0;
+          const fallThroughPc = (prevPc + 4) >>> 0;
 
-          ifSnap = {
-            kind: 'instruction',
-            dynamicId: dynId,
-            pc: fetched.pc,
-            instText: fetched.text,
-            status: 'Active',
-            details: `PC: ${formatHex32(fetched.pc)}`,
-          };
+          if (fetched.opcode === 'BEQ' || fetched.opcode === 'BNE') {
+            const pred = this.branchPredictor.predict(fetched.pc, fetched.text);
+            const targetPc = (fetched.branchTargetPc ?? (fetched.pc + fetched.imm)) >>> 0;
+            const predictedNextPc = pred.predictedTaken ? targetPc : fallThroughPc;
+
+            branchPredictionFetch = {
+              branchPc: fetched.pc,
+              predictedTaken: pred.predictedTaken,
+              predictedTargetPc: targetPc,
+              fallThroughPc,
+              predictedNextPc,
+              strategy: pred.strategy,
+              stateAtFetch: pred.state,
+              stateLabelAtFetch: pred.stateLabel,
+            };
+
+            nextIfId = {
+              kind: 'instruction',
+              dynamicId: dynId,
+              inst: fetched,
+              branchPrediction: branchPredictionFetch,
+            };
+            nextPc = predictedNextPc;
+
+            ifSnap = {
+              kind: 'instruction',
+              dynamicId: dynId,
+              pc: fetched.pc,
+              instText: fetched.text,
+              status: pred.predictedTaken ? 'Pred Taken' : 'Pred Not Taken',
+              details: `PC: ${formatHex32(fetched.pc)} · ${pred.stateLabel} -> ${formatHex32(predictedNextPc)}`,
+              extraBadge: pred.predictedTaken ? 'Pred: T' : 'Pred: NT',
+            };
+          } else {
+            nextIfId = {
+              kind: 'instruction',
+              dynamicId: dynId,
+              inst: fetched,
+            };
+            nextPc = fallThroughPc;
+
+            ifSnap = {
+              kind: 'instruction',
+              dynamicId: dynId,
+              pc: fetched.pc,
+              instText: fetched.text,
+              status: 'Active',
+              details: `PC: ${formatHex32(fetched.pc)}`,
+            };
+          }
         } else {
           nextIfId = emptyIfId('idle');
           nextPc = prevPc;
@@ -713,6 +850,9 @@ export class PipelineEngine {
       detectedDependencies,
       forwardingDecision,
       activeForwarding,
+      branchPredictionFetch,
+      branchResolution,
+      branchPredictorTable: this.branchPredictor.snapshotTable(),
       retiredThisCycle,
       retiredInstructionText,
       registers: this.regFile.snapshot(),
@@ -752,12 +892,15 @@ export class PipelineEngine {
       ok: this.status === 'halted' || this.status === 'cycle-limit',
       status: this.status,
       forwardingEnabled: this.forwardingEnabled,
+      branchPredictionStrategy: this.branchPredictor.strategy,
+      branchPredictorInitialState: this.branchPredictor.initialState,
       errors: [],
       runtimeError: this.runtimeError,
       instructions: this.instructions,
       cycles: this.history,
       finalRegisters: this.regFile.snapshot(),
       finalMemory: this.dataMem.snapshotNumeric(),
+      finalPredictorTable: this.branchPredictor.snapshotTable(),
       counters: this.counters.snapshot(),
       matrixRows: buildMatrixRowsFromCycles(this.history),
     };
@@ -769,23 +912,36 @@ export class PipelineEngine {
  */
 export function simulateAssembly(source: string, config: PipelineConfig = {}): SimulationResult {
   const forwardingEnabled = config.forwardingEnabled ?? false;
+  const branchPredictionStrategy: BranchPredictionStrategy =
+    config.branchPredictionStrategy ?? 'always-not-taken';
+  const branchPredictorInitialState: BranchPredictorInitialState = normalizeInitialStateForStrategy(
+    branchPredictionStrategy,
+    config.branchPredictorInitialState
+  );
   const parsed = parseAssembly(source, config.basePc ?? DEFAULT_BASE_PC);
   if (!parsed.ok) {
     return {
       ok: false,
       status: 'error',
       forwardingEnabled,
+      branchPredictionStrategy,
+      branchPredictorInitialState,
       errors: parsed.errors,
       instructions: [],
       cycles: [],
       finalRegisters: new RegisterFile(config.initialRegisters).snapshot(),
       finalMemory: new DataMemory(config.initialMemory).snapshotNumeric(),
+      finalPredictorTable: [],
       counters: {
         cycles: 0,
         instructionsRetired: 0,
         stalls: 0,
         flushes: 0,
         forwardingOps: 0,
+        totalBranches: 0,
+        correctPredictions: 0,
+        mispredictions: 0,
+        branchPenaltyCycles: 0,
       },
       matrixRows: [],
     };
