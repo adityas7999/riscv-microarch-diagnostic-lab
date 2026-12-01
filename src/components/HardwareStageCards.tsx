@@ -1,9 +1,135 @@
 import React from 'react';
-import { Scenario } from '../types';
+import { Scenario, StageStateDetail } from '../types';
 
 interface HardwareStageCardsProps {
   scenario: Scenario;
   currentCycle: number;
+}
+
+interface StageStyleConfig {
+  id: 'IF' | 'ID' | 'EX' | 'MEM' | 'WB';
+  label: string;
+  topAccent: string;
+  codeColor: string;
+  activeBorder: string;
+  activeStatusText: string;
+}
+
+const STAGE_CONFIGS: StageStyleConfig[] = [
+  {
+    id: 'IF',
+    label: 'Fetch',
+    topAccent: 'border-t-[#2563EB]',
+    codeColor: 'text-[#1D4ED8]',
+    activeBorder: 'border-[#BFDBFE]',
+    activeStatusText: 'text-[#1D4ED8]',
+  },
+  {
+    id: 'ID',
+    label: 'Decode',
+    topAccent: 'border-t-[#15803D]',
+    codeColor: 'text-[#15803D]',
+    activeBorder: 'border-[#BBF7D0]',
+    activeStatusText: 'text-[#15803D]',
+  },
+  {
+    id: 'EX',
+    label: 'Execute',
+    topAccent: 'border-t-[#B45309]',
+    codeColor: 'text-[#B45309]',
+    activeBorder: 'border-[#FDE68A]',
+    activeStatusText: 'text-[#B45309]',
+  },
+  {
+    id: 'MEM',
+    label: 'Memory',
+    topAccent: 'border-t-[#6D28D9]',
+    codeColor: 'text-[#6D28D9]',
+    activeBorder: 'border-[#DDD6FE]',
+    activeStatusText: 'text-[#6D28D9]',
+  },
+  {
+    id: 'WB',
+    label: 'Writeback',
+    topAccent: 'border-t-[#0F766E]',
+    codeColor: 'text-[#0F766E]',
+    activeBorder: 'border-[#99F6E4]',
+    activeStatusText: 'text-[#0F766E]',
+  },
+];
+
+function getStatusPresentation(stageId: StageStyleConfig['id'], state: StageStateDetail, defaultActiveColor: string) {
+  const status = state.status || 'Idle';
+  const lower = status.toLowerCase();
+
+  if (lower === 'idle') {
+    return {
+      cardTint: 'bg-[#FAFBFD] border-[#E2E8F0]',
+      statusClass: 'text-[#64748B]',
+      isStalledOrFlushed: false,
+      isActive: false,
+    };
+  }
+
+  if (lower.includes('flush') || lower.includes('mispredict') || lower.includes('squash')) {
+    return {
+      cardTint: 'bg-[#FEF2F2]/60 border-[#FECACA]',
+      statusClass: 'text-[#DC2626] font-semibold',
+      isStalledOrFlushed: true,
+      isActive: true,
+    };
+  }
+
+  if (
+    lower.includes('stall') ||
+    lower.includes('hazard') ||
+    lower.includes('hold') ||
+    lower.includes('bubble') ||
+    lower.includes('miss') ||
+    lower.includes('wait') ||
+    lower.includes('conflict')
+  ) {
+    return {
+      cardTint: 'bg-[#FFFBEB]/70 border-[#FDE68A]',
+      statusClass: 'text-[#B45309] font-semibold',
+      isStalledOrFlushed: true,
+      isActive: true,
+    };
+  }
+
+  if (lower.includes('frozen')) {
+    return {
+      cardTint: 'bg-[#F0F9FF]/70 border-[#BAE6FD]',
+      statusClass: 'text-[#0369A1] font-semibold',
+      isStalledOrFlushed: true,
+      isActive: true,
+    };
+  }
+
+  if (lower.includes('forward')) {
+    return {
+      cardTint: 'bg-[#F5F3FF]/60 border-[#DDD6FE]',
+      statusClass: 'text-[#7C3AED] font-semibold',
+      isStalledOrFlushed: false,
+      isActive: true,
+    };
+  }
+
+  // Active nominal execution state
+  const activeMap: Record<StageStyleConfig['id'], string> = {
+    IF: 'bg-white border-[#BFDBFE]',
+    ID: 'bg-white border-[#BBF7D0]',
+    EX: 'bg-white border-[#FDE68A]',
+    MEM: 'bg-white border-[#DDD6FE]',
+    WB: 'bg-white border-[#99F6E4]',
+  };
+
+  return {
+    cardTint: activeMap[stageId],
+    statusClass: `${defaultActiveColor} font-semibold`,
+    isStalledOrFlushed: false,
+    isActive: true,
+  };
 }
 
 export const HardwareStageCards: React.FC<HardwareStageCardsProps> = ({
@@ -19,206 +145,118 @@ export const HardwareStageCards: React.FC<HardwareStageCardsProps> = ({
     WB: { status: 'Idle', details: 'No instruction' },
   };
 
-  const { IF, ID, EX, MEM, WB } = hardwareState;
+  const stageValues: Record<StageStyleConfig['id'], { state: StageStateDetail; primaryText: string; secondaryText: string }> = {
+    IF: {
+      state: hardwareState.IF,
+      primaryText: hardwareState.IF.pc
+        ? `PC: ${hardwareState.IF.pc}`
+        : hardwareState.IF.instText || 'PC: -',
+      secondaryText: hardwareState.IF.instHex
+        ? `Inst: ${hardwareState.IF.instHex}`
+        : hardwareState.IF.details || '-',
+    },
+    ID: {
+      state: hardwareState.ID,
+      primaryText: hardwareState.ID.instText || 'No Decode',
+      secondaryText: hardwareState.ID.details || '-',
+    },
+    EX: {
+      state: hardwareState.EX,
+      primaryText: hardwareState.EX.instText || 'ALU Idle',
+      secondaryText: hardwareState.EX.details || '-',
+    },
+    MEM: {
+      state: hardwareState.MEM,
+      primaryText: hardwareState.MEM.instText || 'No Bus Op',
+      secondaryText: hardwareState.MEM.details || '-',
+    },
+    WB: {
+      state: hardwareState.WB,
+      primaryText: hardwareState.WB.instText || 'No Writeback',
+      secondaryText: hardwareState.WB.details || '-',
+    },
+  };
 
-  const isIFActive = IF.status && IF.status !== 'Idle';
-  const isIDActive = ID.status && ID.status !== 'Idle';
-  const isEXActive = EX.status && EX.status !== 'Idle';
-  const isMEMActive = MEM.status && MEM.status !== 'Idle';
-  const isWBActive = WB.status && WB.status !== 'Idle';
+  const activeForwarding = hardwareState.activeForwarding ?? [];
+  const detectedDependencies = hardwareState.detectedDependencies ?? [];
+  const hasDatapathEvents = activeForwarding.length > 0 || detectedDependencies.length > 0;
 
   return (
-    <div id="hardware-stage-cards" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-      {/* IF Stage Card */}
-      <div
-        className={`bg-[#161922] border border-slate-800 rounded-xl p-3.5 sm:p-4 flex flex-col gap-1.5 relative overflow-hidden transition-all duration-200 border-t-2 border-t-[#3b82f6] shadow-md ${
-          isIFActive ? 'glow-if ring-1 ring-blue-500/30' : 'opacity-85'
-        }`}
-      >
-        <div className="flex justify-between items-center mb-0.5">
-          <span className="font-mono-code text-[11px] font-bold text-[#3b82f6] tracking-wider uppercase">
-            IF Stage
-          </span>
-          {isIFActive && (
-            <div className="w-2 h-2 rounded-full bg-[#3b82f6] animate-pulse" />
-          )}
-        </div>
-        <div className="font-mono-code text-xs text-white font-semibold truncate">
-          {IF.pc ? `PC: ${IF.pc}` : IF.instText || 'PC: -'}
-        </div>
-        <div className="font-mono-code text-[11px] text-slate-400 truncate">
-          {IF.instHex ? `Inst: ${IF.instHex}` : IF.details || '-'}
-        </div>
-        <div className="mt-auto pt-2 flex items-center justify-between">
-          <span
-            className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono-code border ${
-              IF.status === 'Active'
-                ? 'bg-blue-500/20 text-blue-300 border-blue-500/40 font-semibold'
-                : IF.status?.includes('Stall')
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                : IF.status === 'Frozen'
-                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
-                : 'bg-slate-800/60 text-slate-400 border-slate-700/50'
-            }`}
-          >
-            {IF.status || 'Idle'}
-          </span>
-        </div>
+    <div id="hardware-stage-cards" className="flex flex-col gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
+        {STAGE_CONFIGS.map((cfg) => {
+          const { state, primaryText, secondaryText } = stageValues[cfg.id];
+          const presentation = getStatusPresentation(cfg.id, state, cfg.activeStatusText);
+
+          return (
+            <div
+              key={cfg.id}
+              className={`rounded-md border border-t-2 p-3 flex flex-col gap-1.5 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${cfg.topAccent} ${presentation.cardTint}`}
+            >
+              {/* Stage Header */}
+              <div className="flex items-baseline justify-between gap-1">
+                <span className={`font-mono-code text-xs font-semibold ${cfg.codeColor}`}>
+                  {cfg.id}
+                </span>
+                <span className="text-[11px] text-[#64748B] truncate">
+                  {cfg.label}
+                </span>
+              </div>
+
+              {/* Instruction / Program Counter */}
+              <div
+                className={`font-mono-code text-xs font-semibold truncate ${
+                  presentation.isActive ? 'text-[#172033]' : 'text-[#64748B]'
+                }`}
+                title={primaryText}
+              >
+                {primaryText}
+              </div>
+
+              {/* Technical Detail Line */}
+              <div
+                className="font-mono-code text-[11px] text-[#64748B] truncate"
+                title={secondaryText}
+              >
+                {secondaryText}
+              </div>
+
+              {/* Stage Status Footer */}
+              <div className="mt-auto pt-2 border-t border-[#E2E8F0]/70 flex items-center justify-between gap-1.5">
+                <span className={`text-[11px] truncate ${presentation.statusClass}`}>
+                  {state.status || 'Idle'}
+                </span>
+                {state.extraBadge && (
+                  <span className="text-[10px] font-mono-code font-medium text-[#6D28D9] shrink-0">
+                    {state.extraBadge}
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
-      {/* ID Stage Card */}
-      <div
-        className={`bg-[#161922] border border-slate-800 rounded-xl p-3.5 sm:p-4 flex flex-col gap-1.5 relative overflow-hidden transition-all duration-200 border-t-2 border-t-[#10b981] shadow-md ${
-          isIDActive ? 'glow-id ring-1 ring-emerald-500/30' : 'opacity-85'
-        }`}
-      >
-        <div className="flex justify-between items-center mb-0.5">
-          <span className="font-mono-code text-[11px] font-bold text-[#10b981] tracking-wider uppercase">
-            ID Stage
-          </span>
-          {isIDActive && (
-            <div className="w-2 h-2 rounded-full bg-[#10b981] animate-pulse" />
+      {/* Active Cycle Forwarding & Dependency Summary Strip */}
+      {hasDatapathEvents && (
+        <div
+          id="cycle-datapath-events"
+          className="bg-white border border-[#E2E8F0] rounded-md px-3.5 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)]"
+        >
+          {activeForwarding.length > 0 && (
+            <div className="flex items-center gap-1.5 font-mono-code text-[#6D28D9]">
+              <span className="font-sans font-semibold text-[#172033]">Forwarding:</span>
+              <span>{activeForwarding.join(' · ')}</span>
+            </div>
+          )}
+          {detectedDependencies.length > 0 && (
+            <div className="flex items-center gap-1.5 font-mono-code text-[#B45309]">
+              <span className="font-sans font-semibold text-[#172033]">ID Dependency:</span>
+              <span>{detectedDependencies.join(' · ')}</span>
+            </div>
           )}
         </div>
-        <div className="font-mono-code text-xs text-white font-semibold truncate" title={ID.instText}>
-          {ID.instText || 'No Decode'}
-        </div>
-        <div className="font-mono-code text-[11px] text-slate-400 truncate" title={ID.details}>
-          {ID.details || '-'}
-        </div>
-        <div className="mt-auto pt-2 flex items-center justify-between">
-          <span
-            className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono-code border ${
-              ID.status === 'Decoding' || ID.status === 'Decode & Read'
-                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-semibold'
-                : ID.status?.includes('Hazard') || ID.status?.includes('Hold')
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                : ID.status?.includes('Flush')
-                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                : 'bg-slate-800/60 text-slate-400 border-slate-700/50'
-            }`}
-          >
-            {ID.status || 'Idle'}
-          </span>
-        </div>
-      </div>
-
-      {/* EX Stage Card */}
-      <div
-        className={`bg-[#161922] border border-slate-800 rounded-xl p-3.5 sm:p-4 flex flex-col gap-1.5 relative overflow-hidden transition-all duration-200 border-t-2 border-t-[#f59e0b] shadow-md ${
-          isEXActive ? 'glow-ex ring-1 ring-amber-500/30' : 'opacity-85'
-        }`}
-      >
-        <div className="flex justify-between items-center mb-0.5">
-          <span className="font-mono-code text-[11px] font-bold text-[#f59e0b] tracking-wider uppercase">
-            EX Stage
-          </span>
-          {isEXActive && (
-            <div className="w-2 h-2 rounded-full bg-[#f59e0b] animate-pulse" />
-          )}
-        </div>
-        <div className="font-mono-code text-xs text-white font-semibold truncate" title={EX.instText}>
-          {EX.instText || 'ALU Idle'}
-        </div>
-        <div className="font-mono-code text-[11px] text-slate-400 truncate" title={EX.details}>
-          {EX.details || '-'}
-        </div>
-        <div className="mt-auto pt-2 flex items-center justify-between">
-          <span
-            className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono-code border ${
-              EX.status === 'Computing'
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-semibold'
-                : EX.status?.includes('Forwarding')
-                ? 'bg-pink-500/20 text-pink-300 border-pink-500/40 font-semibold'
-                : EX.status?.includes('Branch') || EX.status?.includes('Mispredict')
-                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                : EX.status === 'Bubble' || EX.status?.includes('Flush')
-                ? 'bg-slate-800 text-amber-400 border-amber-500/20'
-                : 'bg-slate-800/60 text-slate-400 border-slate-700/50'
-            }`}
-          >
-            {EX.status || 'Idle'}
-          </span>
-          {EX.extraBadge && (
-            <span className="text-[9px] font-mono-code text-pink-300 bg-pink-950/70 px-1.5 py-0.5 rounded border border-pink-500/40">
-              {EX.extraBadge}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* MEM Stage Card */}
-      <div
-        className={`bg-[#161922] border border-slate-800 rounded-xl p-3.5 sm:p-4 flex flex-col gap-1.5 relative overflow-hidden transition-all duration-200 border-t-2 border-t-[#8b5cf6] shadow-md ${
-          isMEMActive ? 'glow-mem ring-1 ring-purple-500/30' : 'opacity-85'
-        }`}
-      >
-        <div className="flex justify-between items-center mb-0.5">
-          <span className="font-mono-code text-[11px] font-bold text-[#8b5cf6] tracking-wider uppercase">
-            MEM Stage
-          </span>
-          {isMEMActive && (
-            <div className="w-2 h-2 rounded-full bg-[#8b5cf6] animate-pulse" />
-          )}
-        </div>
-        <div className="font-mono-code text-xs text-white font-semibold truncate" title={MEM.instText}>
-          {MEM.instText || 'No Bus Op'}
-        </div>
-        <div className="font-mono-code text-[11px] text-slate-400 truncate" title={MEM.details}>
-          {MEM.details || '-'}
-        </div>
-        <div className="mt-auto pt-2 flex items-center justify-between">
-          <span
-            className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono-code border ${
-              MEM.status === 'Writing Data' || MEM.status === 'Pass-through' || MEM.status === 'D-Cache Read'
-                ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 font-semibold'
-                : MEM.status?.includes('Miss') || MEM.status?.includes('Wait')
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-semibold'
-                : 'bg-slate-800/60 text-slate-400 border-slate-700/50'
-            }`}
-          >
-            {MEM.status || 'Idle'}
-          </span>
-          {MEM.extraBadge && (
-            <span className="text-[9px] font-mono-code text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-500/40">
-              {MEM.extraBadge}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* WB Stage Card */}
-      <div
-        className={`bg-[#161922] border border-slate-800 rounded-xl p-3.5 sm:p-4 flex flex-col gap-1.5 relative overflow-hidden transition-all duration-200 border-t-2 border-t-[#ef4444] shadow-md ${
-          isWBActive ? 'glow-wb ring-1 ring-rose-500/30' : 'opacity-85'
-        }`}
-      >
-        <div className="flex justify-between items-center mb-0.5">
-          <span className="font-mono-code text-[11px] font-bold text-[#ef4444] tracking-wider uppercase">
-            WB Stage
-          </span>
-          {isWBActive && (
-            <div className="w-2 h-2 rounded-full bg-[#ef4444] animate-pulse" />
-          )}
-        </div>
-        <div className="font-mono-code text-xs text-white font-semibold truncate" title={WB.instText}>
-          {WB.instText || 'No Writeback'}
-        </div>
-        <div className="font-mono-code text-[11px] text-slate-400 truncate" title={WB.details}>
-          {WB.details || '-'}
-        </div>
-        <div className="mt-auto pt-2 flex items-center justify-between">
-          <span
-            className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono-code border ${
-              WB.status === 'Writeback' || WB.status === 'Branch Resolved' || WB.status === 'Retired'
-                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-semibold'
-                : 'bg-slate-800/60 text-slate-400 border-slate-700/50'
-            }`}
-          >
-            {WB.status || 'Idle'}
-          </span>
-        </div>
-      </div>
+      )}
     </div>
   );
 };

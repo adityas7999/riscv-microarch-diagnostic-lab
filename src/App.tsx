@@ -9,6 +9,20 @@ import { ExecutionTraceMatrix } from './components/ExecutionTraceMatrix';
 import { TelemetryPanel } from './components/TelemetryPanel';
 import { AIDiagnosticCard } from './components/AIDiagnosticCard';
 import { RegisterFileDrawer } from './components/RegisterFileDrawer';
+import { computeTotalSimulatedCycles } from './utils/metrics';
+import {
+  buildScenarioFromSimulation,
+  ParseError,
+  simulateAssembly,
+} from './simulator';
+
+const DEFAULT_CUSTOM_ASSEMBLY = `# Custom RV32I Pipeline Program
+ADDI x1, x0, 10
+ADDI x2, x0, 20
+ADD x3, x1, x2
+SW x3, 0(x0)
+LW x4, 0(x0)
+SUB x5, x4, x1`;
 
 export default function App() {
   const [currentScenario, setCurrentScenario] = useState<Scenario>(SCENARIOS[0]);
@@ -19,14 +33,61 @@ export default function App() {
   const [showRegisters, setShowRegisters] = useState<boolean>(false);
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
 
-  const maxCycles = currentScenario.pipelineTrace.length || currentScenario.cycles;
+  // Live pipeline engine editor state
+  const [isEditingCode, setIsEditingCode] = useState<boolean>(false);
+  const [draftCode, setDraftCode] = useState<string>(DEFAULT_CUSTOM_ASSEMBLY);
+  const [parseErrors, setParseErrors] = useState<ParseError[]>([]);
+  const [runtimeError, setRuntimeError] = useState<string | undefined>(undefined);
 
-  // Reset cycle when scenario changes
+  const maxCycles = computeTotalSimulatedCycles(currentScenario);
+
+  // Select one of the 9 predefined scenarios
   const handleSelectScenario = useCallback((scenario: Scenario) => {
     setCurrentScenario(scenario);
     setCurrentCycle(1);
     setIsPlaying(false);
+    setIsEditingCode(false);
+    setParseErrors([]);
+    setRuntimeError(undefined);
   }, []);
+
+  // Assemble and execute custom assembly on the real 5-stage pipeline engine
+  const runCustomSimulation = useCallback((sourceCode: string, autoCloseEditor = true) => {
+    const result = simulateAssembly(sourceCode);
+    if (!result.ok && result.errors.length > 0) {
+      setParseErrors(result.errors);
+      setRuntimeError(undefined);
+      setIsPlaying(false);
+      return;
+    }
+
+    setParseErrors([]);
+    setRuntimeError(result.runtimeError);
+    const liveScenario = buildScenarioFromSimulation(sourceCode, result);
+    setCurrentScenario(liveScenario);
+    setCurrentCycle(1);
+    setIsPlaying(false);
+    if (autoCloseEditor) {
+      setIsEditingCode(false);
+    }
+  }, []);
+
+  // Switch to Custom Assembly mode from Navbar dropdown
+  const handleSelectCustomMode = useCallback(() => {
+    setIsEditingCode(true);
+    setIsPlaying(false);
+    runCustomSimulation(draftCode, false);
+  }, [draftCode, runCustomSimulation]);
+
+  // Open editor pre-populated with current scenario's code (or current custom draft)
+  const handleStartEdit = useCallback(() => {
+    const initialSource = currentScenario.isLiveSimulation ? draftCode : currentScenario.code;
+    setDraftCode(initialSource);
+    setParseErrors([]);
+    setRuntimeError(undefined);
+    setIsEditingCode(true);
+    setIsPlaying(false);
+  }, [currentScenario, draftCode]);
 
   // Step Forward
   const handleStepForward = useCallback(() => {
@@ -46,6 +107,7 @@ export default function App() {
 
   // Toggle Play / Pause
   const handleTogglePlay = useCallback(() => {
+    if (maxCycles === 0) return;
     if (currentCycle >= maxCycles) {
       setCurrentCycle(1);
       setIsPlaying(true);
@@ -56,7 +118,7 @@ export default function App() {
 
   // Playback timer effect
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || maxCycles === 0) return;
 
     const intervalMs = 1200 / simSpeed;
     const timer = setInterval(() => {
@@ -75,7 +137,6 @@ export default function App() {
   // Keyboard navigation shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if user is interacting with an input or select
       if (['INPUT', 'SELECT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) {
         return;
       }
@@ -96,12 +157,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleStepForward, handleStepBack, handleTogglePlay]);
 
-  // Handle Patch Action
+  // Handle Patch Action for predefined scenarios
   const handleApplyPatch = (patchId: string) => {
     const targetScenario = SCENARIOS.find((s) => s.id === patchId);
     if (targetScenario) {
       handleSelectScenario(targetScenario);
-      // Auto run simulation on fix!
       setTimeout(() => {
         setIsPlaying(true);
       }, 300);
@@ -109,12 +169,13 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0F1117] text-slate-200 flex flex-col font-sans selection:bg-blue-500/30 selection:text-white">
+    <div className="min-h-screen bg-[#F6F8FA] text-[#172033] flex flex-col font-sans selection:bg-[#DBEAFE] selection:text-[#172033]">
       {/* Top Navigation Bar */}
       <Navbar
         scenarios={SCENARIOS}
         currentScenario={currentScenario}
         onSelectScenario={handleSelectScenario}
+        onSelectCustomMode={handleSelectCustomMode}
         isPlaying={isPlaying}
         onTogglePlay={handleTogglePlay}
         currentCycle={currentCycle}
@@ -130,13 +191,27 @@ export default function App() {
         onToggleTerminal={() => setShowTerminal((prev) => !prev)}
       />
 
-      {/* Main Microarchitecture Diagnostic Dashboard (12-column Sleek Layout) */}
-      <main className="max-w-[1720px] mx-auto w-full p-4 lg:p-6 grid grid-cols-1 md:grid-cols-12 gap-4 lg:gap-6 flex-1">
-        {/* Left Column: Code Viewport & Pipeline Legend (col-span-3) */}
-        <aside className="col-span-1 md:col-span-4 lg:col-span-3 flex flex-col gap-4 lg:gap-6">
+      {/* Main Microarchitecture Laboratory Layout */}
+      <main className="max-w-[1640px] mx-auto w-full px-4 sm:px-6 py-5 grid grid-cols-1 md:grid-cols-12 gap-5 flex-1">
+        {/* Left Column: Assembly Editor & Pipeline Legend */}
+        <aside className="col-span-1 md:col-span-4 lg:col-span-3 flex flex-col gap-5">
           <InstructionMemory
             scenario={currentScenario}
             currentCycle={currentCycle}
+            isEditing={isEditingCode}
+            draftCode={draftCode}
+            parseErrors={parseErrors}
+            runtimeError={runtimeError}
+            onStartEdit={handleStartEdit}
+            onCancelEdit={() => {
+              setIsEditingCode(false);
+              setParseErrors([]);
+            }}
+            onChangeDraft={(code) => {
+              setDraftCode(code);
+              if (parseErrors.length > 0) setParseErrors([]);
+            }}
+            onAssembleAndSimulate={() => runCustomSimulation(draftCode, true)}
           />
 
           <PipelineLegend
@@ -145,8 +220,8 @@ export default function App() {
           />
         </aside>
 
-        {/* Center Column: Hardware Stages & Execution Trace Matrix (col-span-6) */}
-        <section className="col-span-1 md:col-span-8 lg:col-span-6 flex flex-col gap-4 lg:gap-6 min-w-0">
+        {/* Center Column: Hardware Stages & Execution Trace Matrix */}
+        <section className="col-span-1 md:col-span-8 lg:col-span-6 flex flex-col gap-5 min-w-0">
           {/* Hardware Stage State Cards */}
           <HardwareStageCards
             scenario={currentScenario}
@@ -165,8 +240,8 @@ export default function App() {
           />
         </section>
 
-        {/* Right Column: Telemetry & AI Diagnostic (col-span-3) */}
-        <aside className="col-span-1 md:col-span-12 lg:col-span-3 flex flex-col gap-4 lg:gap-6">
+        {/* Right Column: Performance Metrics & Diagnostic Analysis */}
+        <aside className="col-span-1 md:col-span-12 lg:col-span-3 flex flex-col gap-5">
           <TelemetryPanel
             scenario={currentScenario}
             currentCycle={currentCycle}
@@ -183,7 +258,7 @@ export default function App() {
         </aside>
       </main>
 
-      {/* Auxiliary Floating Drawers (RF & Hardware Bus Monitor) */}
+      {/* Auxiliary Floating Drawers (RF/Memory & Hardware Bus Monitor) */}
       <RegisterFileDrawer
         scenario={currentScenario}
         currentCycle={currentCycle}

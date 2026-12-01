@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, ArrowRight, CheckCircle2, ShieldAlert, Cpu } from 'lucide-react';
+import { ArrowRight, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
 import { Scenario } from '../types';
 
 interface AIDiagnosticCardProps {
@@ -11,48 +11,72 @@ export const AIDiagnosticCard: React.FC<AIDiagnosticCardProps> = ({
   scenario,
   onApplyPatch,
 }) => {
-  const isResolved = scenario.id === 'forwarding-resolved';
+  const isError = scenario.executionStatus === 'error';
+  const isCycleLimit = scenario.executionStatus === 'cycle-limit';
+  const isResolved =
+    scenario.id === 'forwarding-resolved' ||
+    (scenario.isLiveSimulation &&
+      scenario.executionStatus === 'halted' &&
+      (scenario.stalls ?? 0) === 0 &&
+      (scenario.flushes ?? 0) === 0);
+
+  let statusLabel = 'Hazard Note';
+  let statusColor = 'text-[#B45309]';
+  let StatusIcon = AlertTriangle;
+
+  if (isError) {
+    statusLabel = 'Runtime Fault';
+    statusColor = 'text-[#DC2626]';
+    StatusIcon = XCircle;
+  } else if (isCycleLimit) {
+    statusLabel = 'Cycle Limit';
+    statusColor = 'text-[#B45309]';
+    StatusIcon = AlertTriangle;
+  } else if (isResolved) {
+    statusLabel = scenario.isLiveSimulation ? 'Halted Cleanly' : 'Optimal';
+    statusColor = 'text-[#15803D]';
+    StatusIcon = CheckCircle2;
+  }
 
   return (
     <div
       id="ai-diagnostic-card"
-      className="bg-blue-900/10 border border-blue-500/20 rounded-xl p-5 flex flex-col gap-3 shadow-xl"
+      className="bg-white border border-[#E2E8F0] rounded-md p-4 flex flex-col gap-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
     >
-      {/* Header with Lightbulb Icon from Design HTML */}
-      <h2 className="text-xs uppercase tracking-widest font-bold text-blue-400 flex items-center gap-2">
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-        </svg>
-        <span>AI Diagnostic</span>
-      </h2>
-
-      {/* Optimization Tag */}
-      <div className="flex items-center gap-2 text-xs text-slate-300">
-        {isResolved ? (
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-        ) : (
-          <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-        )}
-        <span className="font-semibold text-white">
-          {isResolved ? 'Optimal Microarchitecture' : 'Hazard Detected'}:
+      {/* Panel Header */}
+      <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2.5">
+        <h2 className="text-[13px] font-semibold text-[#172033]">
+          Pipeline Diagnostic
+        </h2>
+        <span className={`inline-flex items-center gap-1 text-xs font-medium ${statusColor}`}>
+          <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+          <span>{statusLabel}</span>
         </span>
-        <span className="text-slate-400 truncate">{scenario.title}</span>
       </div>
 
-      {/* AI Diagnostic Text */}
-      <p id="diagnostic-text" className="text-xs leading-relaxed text-slate-400 italic bg-[#0F1117]/80 p-3 rounded-lg border border-slate-800/80">
+      {/* Diagnostic Subject */}
+      <div className="text-xs font-medium text-[#172033]">
+        {scenario.title}
+      </div>
+
+      {/* Diagnostic Explanation */}
+      <p
+        id="diagnostic-text"
+        className="text-[13px] leading-relaxed text-[#334155] bg-[#F8FAFC] p-3 rounded border border-[#E2E8F0]"
+      >
         {scenario.aiDiagnostic}
       </p>
 
-      {/* Patch / Fix Action Button */}
+      {/* Recommended Architecture Action */}
       {scenario.recommendedPatchId && onApplyPatch && (
         <button
           id="btn-apply-patch"
+          type="button"
           onClick={() => onApplyPatch(scenario.recommendedPatchId!)}
-          className="mt-1 w-full flex items-center justify-center gap-2 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 py-2 px-3 rounded-lg transition-all font-mono-code text-xs font-semibold cursor-pointer active:scale-98"
+          className="w-full flex items-center justify-center gap-1.5 bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] py-2 px-3 rounded-md transition-colors text-xs font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/30"
         >
           <span>{scenario.patchLabel || 'Apply Patch & Simulate'}</span>
-          <ArrowRight className="w-3.5 h-3.5" />
+          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
         </button>
       )}
     </div>

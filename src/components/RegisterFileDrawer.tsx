@@ -1,6 +1,7 @@
 import React from 'react';
-import { X, Layers, Terminal, ChevronRight } from 'lucide-react';
+import { X, Layers, Terminal, Database } from 'lucide-react';
 import { Scenario } from '../types';
+import { ABI_REGISTER_NAMES } from '../simulator/registerFile';
 
 interface RegisterFileDrawerProps {
   scenario: Scenario;
@@ -9,6 +10,18 @@ interface RegisterFileDrawerProps {
   onCloseRegisters: () => void;
   showTerminal: boolean;
   onCloseTerminal: () => void;
+}
+
+function getAbiName(regKey: string): string {
+  const match = regKey.match(/^x(\d+)$/i);
+  if (!match) return '';
+  const idx = parseInt(match[1], 10);
+  return ABI_REGISTER_NAMES[idx] ?? '';
+}
+
+function formatRegHex(val: number | string): string {
+  if (typeof val !== 'number') return val;
+  return `0x${(val >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
 }
 
 export const RegisterFileDrawer: React.FC<RegisterFileDrawerProps> = ({
@@ -22,7 +35,7 @@ export const RegisterFileDrawer: React.FC<RegisterFileDrawerProps> = ({
   if (!showRegisters && !showTerminal) return null;
 
   const currentHardwareState = scenario.hardwareStagesPerCycle?.[currentCycle];
-  const registers = currentHardwareState?.registers || {
+  const registers: Record<string, number | string> = currentHardwareState?.registers || {
     x0: 0,
     x1: 0,
     x2: 0,
@@ -32,87 +45,125 @@ export const RegisterFileDrawer: React.FC<RegisterFileDrawerProps> = ({
     x6: 0,
     x7: 0,
   };
-
-  const regNames: Record<string, string> = {
-    x0: 'zero',
-    x1: 'ra',
-    x2: 'sp',
-    x3: 'gp',
-    x4: 'tp',
-    x5: 't0',
-    x6: 't1',
-    x7: 't2',
-  };
+  const memoryEntries: Array<[string, number]> = Object.entries(currentHardwareState?.memory ?? {});
 
   return (
-    <div className="fixed bottom-6 right-6 z-40 max-w-md w-full flex flex-col gap-3 shadow-2xl">
-      {/* Register File Modal / Panel */}
+    <div className="fixed bottom-5 right-5 z-40 max-w-lg w-[calc(100vw-2.5rem)] flex flex-col gap-3">
+      {/* Register File & Data Memory Inspector */}
       {showRegisters && (
-        <div className="bg-[#161922] rounded-xl p-4 border border-slate-800 flex flex-col gap-3 shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-200">
-          <div className="flex justify-between items-center border-b border-slate-800 pb-2">
+        <div className="bg-white rounded-md p-4 border border-[#CBD5E1] shadow-lg flex flex-col gap-3">
+          <div className="flex justify-between items-center border-b border-[#E2E8F0] pb-2">
             <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-blue-400" />
-              <h4 className="font-mono-code text-xs font-bold text-white uppercase tracking-wider">
-                RISC-V Register File (RF) • Cycle {currentCycle}
+              <Layers className="w-4 h-4 text-[#2563EB]" />
+              <h4 className="text-xs font-semibold text-[#172033]">
+                Register File (RV32I) · <span className="font-mono-code text-[#64748B]">Cycle {currentCycle}</span>
               </h4>
             </div>
             <button
+              type="button"
               onClick={onCloseRegisters}
-              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
+              aria-label="Close Register File"
+              className="text-[#64748B] hover:text-[#172033] p-1 rounded hover:bg-[#F1F5F9] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="grid grid-cols-4 gap-2 font-mono-code text-xs">
-            {Object.entries(registers).map(([reg, val]) => (
-              <div
-                key={reg}
-                className="bg-[#0F1117] p-2 rounded-lg border border-slate-800/80 flex flex-col"
-              >
-                <div className="flex justify-between text-[10px] text-slate-400">
-                  <span className="text-emerald-400 font-bold">{reg}</span>
-                  <span className="text-slate-500">{regNames[reg] || ''}</span>
+          <div className="grid grid-cols-4 gap-1.5 font-mono-code text-xs max-h-60 overflow-y-auto pr-1">
+            {Object.entries(registers).map(([reg, val]) => {
+              const isNonZero = typeof val === 'number' ? val !== 0 : val !== '0' && val !== '0x0';
+              return (
+                <div
+                  key={reg}
+                  className={`p-2 rounded border flex flex-col ${
+                    isNonZero
+                      ? 'bg-[#EFF6FF]/60 border-[#BFDBFE]'
+                      : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                  }`}
+                >
+                  <div className="flex justify-between text-[10px]">
+                    <span className="text-[#15803D] font-semibold">{reg}</span>
+                    <span className="text-[#64748B]">{getAbiName(reg)}</span>
+                  </div>
+                  <div
+                    className="text-[#172033] font-semibold truncate mt-0.5 text-[11px]"
+                    title={`${val} (${formatRegHex(val)})`}
+                  >
+                    {typeof val === 'number' ? val : val}
+                  </div>
+                  {typeof val === 'number' && (
+                    <div className="text-[9.5px] text-[#64748B] truncate">
+                      {formatRegHex(val)}
+                    </div>
+                  )}
                 </div>
-                <div className="text-white font-semibold truncate mt-0.5" title={String(val)}>
-                  {typeof val === 'number' ? `0x${val.toString(16).toUpperCase()}` : val}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
-          <div className="text-[10px] font-mono-code text-slate-500 flex justify-between items-center">
-            <span>x0 is hardwired to 0</span>
-            <span>RV32I 32-bit registers</span>
+
+          {/* Data Memory Section (shown when words have been written/initialized) */}
+          {memoryEntries.length > 0 && (
+            <div className="pt-2 border-t border-[#E2E8F0] flex flex-col gap-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#172033]">
+                <Database className="w-3.5 h-3.5 text-[#6D28D9]" />
+                <span>Data Memory (Word-Aligned)</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 font-mono-code text-[11px] max-h-28 overflow-y-auto">
+                {memoryEntries.map(([addr, val]) => (
+                  <div
+                    key={addr}
+                    className="bg-[#F8FAFC] px-2 py-1.5 rounded border border-[#E2E8F0] flex items-center justify-between gap-2"
+                  >
+                    <span className="text-[#6D28D9] font-medium">{addr}</span>
+                    <span className="text-[#172033] font-semibold" title={formatRegHex(val)}>
+                      {val}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="text-[11px] font-mono-code text-[#64748B] flex justify-between items-center">
+            <span>x0 hardwired to 0</span>
+            <span>{Object.keys(registers).length} registers (32-bit)</span>
           </div>
         </div>
       )}
 
-      {/* Terminal Hardware Signals Panel */}
+      {/* Hardware Bus Signals Monitor */}
       {showTerminal && (
-        <div className="bg-[#161922] rounded-xl p-4 border border-slate-800 flex flex-col gap-3 shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-200">
-          <div className="flex justify-between items-center border-b border-slate-800 pb-2">
+        <div className="bg-white rounded-md p-4 border border-[#CBD5E1] shadow-lg flex flex-col gap-3">
+          <div className="flex justify-between items-center border-b border-[#E2E8F0] pb-2">
             <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-emerald-400" />
-              <h4 className="font-mono-code text-xs font-bold text-white uppercase tracking-wider">
-                Microarchitecture Bus Monitor
+              <Terminal className="w-4 h-4 text-[#2563EB]" />
+              <h4 className="text-xs font-semibold text-[#172033]">
+                Pipeline Bus Signals
               </h4>
             </div>
             <button
+              type="button"
               onClick={onCloseTerminal}
-              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors"
+              aria-label="Close Bus Signals"
+              className="text-[#64748B] hover:text-[#172033] p-1 rounded hover:bg-[#F1F5F9] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="bg-[#0a0c11] p-3 rounded-lg border border-slate-800 font-mono-code text-[11px] text-slate-300 flex flex-col gap-1.5 max-h-48 overflow-y-auto">
-            <div className="text-blue-400">[C{currentCycle}] IF: {currentHardwareState?.IF?.details || 'N/A'}</div>
-            <div className="text-emerald-400">[C{currentCycle}] ID: {currentHardwareState?.ID?.details || 'N/A'}</div>
-            <div className="text-amber-400">[C{currentCycle}] EX: {currentHardwareState?.EX?.details || 'N/A'}</div>
-            <div className="text-purple-400">[C{currentCycle}] MEM: {currentHardwareState?.MEM?.details || 'N/A'}</div>
-            <div className="text-rose-400">[C{currentCycle}] WB: {currentHardwareState?.WB?.details || 'N/A'}</div>
+          <div className="bg-[#F8FAFC] p-3 rounded border border-[#E2E8F0] font-mono-code text-[11.5px] flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+            <div className="text-[#1D4ED8]">[C{currentCycle}] IF: {currentHardwareState?.IF?.details || 'N/A'}</div>
+            <div className="text-[#15803D]">[C{currentCycle}] ID: {currentHardwareState?.ID?.details || 'N/A'}</div>
+            <div className="text-[#B45309]">[C{currentCycle}] EX: {currentHardwareState?.EX?.details || 'N/A'}</div>
+            <div className="text-[#6D28D9]">[C{currentCycle}] MEM: {currentHardwareState?.MEM?.details || 'N/A'}</div>
+            <div className="text-[#0F766E]">[C{currentCycle}] WB: {currentHardwareState?.WB?.details || 'N/A'}</div>
+            {currentHardwareState?.detectedDependencies && currentHardwareState.detectedDependencies.length > 0 && (
+              <div className="text-[#B45309] font-medium">
+                [DEP] ID RAW: {currentHardwareState.detectedDependencies.join(', ')}
+              </div>
+            )}
             {currentHardwareState?.activeForwarding && currentHardwareState.activeForwarding.length > 0 && (
-              <div className="text-pink-400 font-bold">
+              <div className="text-[#7C3AED] font-semibold">
                 [FWD] Active: {currentHardwareState.activeForwarding.join(', ')}
               </div>
             )}

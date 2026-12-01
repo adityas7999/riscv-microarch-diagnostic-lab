@@ -26,7 +26,9 @@ export interface CycleHardwareState {
   MEM: StageStateDetail;
   WB: StageStateDetail;
   registers?: Record<string, number | string>;
+  memory?: Record<string, number>;
   activeForwarding?: string[];
+  detectedDependencies?: string[];
 }
 
 export interface InstructionMatrixRow {
@@ -51,11 +53,29 @@ export interface Scenario {
   pipelineTrace: CycleTraceEntry[];
   aiDiagnostic: string;
   // Extra rich metadata for microarchitecture analysis
-  category?: 'RAW Hazard' | 'Forwarding' | 'Control Hazard' | 'Load-Use Stall' | 'Memory / Cache' | 'Structural Hazard' | 'Loop Optimization' | 'Name Dependencies' | 'Multi-Cycle EX Hazard' | string;
+  category?: 'RAW Hazard' | 'Forwarding' | 'Control Hazard' | 'Load-Use Stall' | 'Memory / Cache' | 'Structural Hazard' | 'Loop Optimization' | 'Name Dependencies' | 'Multi-Cycle EX Hazard' | 'Live Simulation' | string;
   stalls?: number;
   flushes?: number;
   instructionCount?: number;
   hardwareStagesPerCycle?: Record<number, CycleHardwareState>;
+  matrixRows?: InstructionMatrixRow[];
+  isLiveSimulation?: boolean;
+  forwardingEnabled?: boolean;
+  executionStatus?: string;
   recommendedPatchId?: string;
   patchLabel?: string;
 }
+
+export interface PipelineMetrics {
+  totalSimulatedCycles: number;
+  instructionsRetired: number;
+  retiredUpToCurrentCycle: number;
+  ipc: number | null;
+  cpi: number | null;
+  stallCycles: number;
+  flushedInstructions: number;
+  activeStageCycles: number;
+  totalStageCycles: number;
+  stageUtilizationPercent: number | null;
+}
+
