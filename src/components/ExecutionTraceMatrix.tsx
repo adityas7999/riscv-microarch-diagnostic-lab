@@ -67,7 +67,7 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
       return null;
     }
 
-    const { stage, rawText, hasForwarding } = stageInfo;
+    const { stage, rawText, hasForwarding, forwardingNote } = stageInfo;
 
     // Filter check
     const isMuted =
@@ -101,9 +101,12 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
         badgeText = 'WB';
         break;
       case 'STALL':
+        badgeClasses += 'bg-[#FFFBEB] text-[#B45309] border-dashed border-[#F59E0B]';
+        badgeText = 'STL';
+        break;
       case 'NOP':
         badgeClasses += 'bg-[#F8FAFC] text-[#64748B] border-dashed border-[#CBD5E1] font-normal';
-        badgeText = '--';
+        badgeText = 'NOP';
         break;
       case 'FLUSH':
         badgeClasses += 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]';
@@ -124,13 +127,18 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
 
     return (
       <div className="relative inline-block">
-        <span className={`${sizes.badgeSize} ${badgeClasses}`} title={rawText}>
+        <span
+          className={`${sizes.badgeSize} ${badgeClasses} ${
+            hasForwarding ? 'ring-1 ring-[#7C3AED]/50' : ''
+          }`}
+          title={forwardingNote ? `${rawText} | Fwd: ${forwardingNote}` : rawText}
+        >
           {badgeText}
         </span>
         {hasForwarding && (
           <span
-            className="absolute -top-1 -right-1 w-2 h-2 bg-[#7C3AED] rounded-full ring-2 ring-white cursor-help"
-            title={`Forwarding Path Active: ${rawText}`}
+            className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-[#7C3AED] rounded-full ring-2 ring-white cursor-help"
+            title={`Forwarding Active: ${forwardingNote || rawText}`}
           />
         )}
       </div>
@@ -140,7 +148,7 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
   return (
     <div
       id="execution-trace-matrix"
-      className="bg-white border border-[#E2E8F0] rounded-md flex-1 flex flex-col overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)] min-h-[340px]"
+      className="bg-white border border-[#E2E8F0] rounded-md flex flex-col overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
     >
       {/* Matrix Header */}
       <div className="px-4 py-3 border-b border-[#E2E8F0] bg-white flex flex-wrap justify-between items-center gap-3">
@@ -196,12 +204,12 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
         </div>
       </div>
 
-      {/* Execution Trace Table */}
-      <div className="overflow-x-auto flex-1">
-        <table className="w-full text-left border-collapse table-fixed sm:table-auto">
-          <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0]">
+      {/* Execution Trace Table (bounded height + sticky headers for long loop traces) */}
+      <div className="overflow-auto max-h-[380px] sm:max-h-[430px] relative">
+        <table className="w-max min-w-full text-left border-collapse">
+          <thead className="sticky top-0 z-20 bg-[#F8FAFC] border-b border-[#E2E8F0] shadow-[0_1px_0_0_#E2E8F0]">
             <tr>
-              <th className={`py-2.5 px-3 text-xs font-semibold text-[#475569] ${sizes.instColWidth}`}>
+              <th className={`sticky left-0 z-30 bg-[#F8FAFC] py-2.5 px-3 text-xs font-semibold text-[#475569] shadow-[1px_0_0_0_#E2E8F0] ${sizes.instColWidth}`}>
                 Instruction
               </th>
               {cycleList.map((c) => {
@@ -214,7 +222,7 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
                     className={`py-2.5 px-1.5 border-l border-[#E2E8F0] font-mono-code text-[11px] font-semibold text-center cursor-pointer transition-colors ${sizes.colWidth} ${
                       isCurrent
                         ? 'bg-[#EFF6FF] text-[#2563EB] border-b-2 border-b-[#2563EB]'
-                        : 'text-[#64748B] hover:text-[#172033] hover:bg-[#F1F5F9]'
+                        : 'bg-[#F8FAFC] text-[#64748B] hover:text-[#172033] hover:bg-[#F1F5F9]'
                     }`}
                   >
                     C{c}
@@ -224,16 +232,30 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
             </tr>
           </thead>
           <tbody className="font-mono-code text-xs">
-            {rows.map((row, rIdx) => (
+            {(() => {
+              let instCounter = 0;
+              return rows.map((row, rIdx) => {
+                const displayIndex = row.isBubbleRow ? '·' : ++instCounter;
+                return (
               <tr
                 key={rIdx}
-                className="border-b border-[#F1F5F9] hover:bg-[#F8FAFC]/80 transition-colors"
+                className={`group border-b border-[#F1F5F9] transition-colors ${
+                  row.isBubbleRow
+                    ? 'bg-[#FFFBEB]/35 hover:bg-[#FFFBEB]/60'
+                    : 'hover:bg-[#F8FAFC]'
+                }`}
               >
-                {/* Instruction label column */}
-                <td className={`py-2.5 px-3 text-[#172033] font-medium whitespace-nowrap overflow-hidden text-ellipsis ${sizes.instColWidth}`}>
+                {/* Sticky Instruction label column */}
+                <td
+                  className={`sticky left-0 z-10 py-2.5 px-3 font-medium whitespace-nowrap overflow-hidden text-ellipsis shadow-[1px_0_0_0_#F1F5F9] ${sizes.instColWidth} ${
+                    row.isBubbleRow
+                      ? 'bg-[#FFFDF5] group-hover:bg-[#FFF9E6] text-[#92400E] italic'
+                      : 'bg-white group-hover:bg-[#F8FAFC] text-[#172033]'
+                  }`}
+                >
                   <div className="flex items-center gap-2">
                     <span className="text-[#94A3B8] text-[11px] select-none font-normal w-4 shrink-0">
-                      {rIdx + 1}
+                      {displayIndex}
                     </span>
                     <span className="truncate" title={row.instruction}>
                       {row.instruction}
@@ -270,7 +292,9 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
                   );
                 })}
               </tr>
-            ))}
+                );
+              });
+            })()}
           </tbody>
         </table>
       </div>
@@ -278,12 +302,17 @@ export const ExecutionTraceMatrix: React.FC<ExecutionTraceMatrixProps> = ({
       {/* Footer Inspection Bar */}
       <div className="px-4 py-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] min-h-[38px] flex items-center justify-between gap-3 text-xs">
         {hoveredCell ? (
-          <div className="text-[#172033] font-mono-code truncate">
+          <div className="text-[#172033] font-mono-code truncate flex items-center gap-1.5">
             <span className="text-[#2563EB] font-semibold">C{hoveredCell.cycle}</span>
-            <span className="text-[#94A3B8] mx-1.5">·</span>
+            <span className="text-[#94A3B8]">·</span>
             <span className="font-semibold">{hoveredCell.instruction}</span>
-            <span className="text-[#94A3B8] mx-1.5">—</span>
+            <span className="text-[#94A3B8]">—</span>
             <span className="text-[#475569]">{hoveredCell.stage}</span>
+            {hoveredCell.note && (
+              <span className="ml-1 px-1.5 py-0.5 rounded bg-[#F5F3FF] border border-[#DDD6FE] text-[#6D28D9] text-[11px] font-semibold">
+                Fwd: {hoveredCell.note}
+              </span>
+            )}
           </div>
         ) : (
           <div className="text-[#64748B]">

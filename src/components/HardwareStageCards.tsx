@@ -179,7 +179,25 @@ export const HardwareStageCards: React.FC<HardwareStageCardsProps> = ({
 
   const activeForwarding = hardwareState.activeForwarding ?? [];
   const detectedDependencies = hardwareState.detectedDependencies ?? [];
-  const hasDatapathEvents = activeForwarding.length > 0 || detectedDependencies.length > 0;
+  const forwardingControl = hardwareState.forwardingControl;
+  const dependencyDetails = hardwareState.dependencyDetails ?? [];
+  const stallInfo = hardwareState.stallInfo;
+  const branchPredictionFetch = hardwareState.branchPredictionFetch;
+  const branchResolution = hardwareState.branchResolution;
+
+  const hasExMemFwdSource =
+    forwardingControl?.events.some((e) => e.source === 'EX_MEM') ||
+    activeForwarding.some((f) => f.includes('EX/MEM'));
+  const hasMemWbFwdSource =
+    forwardingControl?.events.some((e) => e.source === 'MEM_WB') ||
+    activeForwarding.some((f) => f.includes('MEM/WB'));
+
+  const hasDatapathEvents =
+    activeForwarding.length > 0 ||
+    detectedDependencies.length > 0 ||
+    Boolean(stallInfo?.stalled) ||
+    Boolean(branchPredictionFetch) ||
+    Boolean(branchResolution);
 
   return (
     <div id="hardware-stage-cards" className="flex flex-col gap-2.5">
@@ -188,10 +206,21 @@ export const HardwareStageCards: React.FC<HardwareStageCardsProps> = ({
           const { state, primaryText, secondaryText } = stageValues[cfg.id];
           const presentation = getStatusPresentation(cfg.id, state, cfg.activeStatusText);
 
+          const isFwdSourceStage =
+            (cfg.id === 'MEM' && hasExMemFwdSource) ||
+            (cfg.id === 'WB' && hasMemWbFwdSource);
+          const hasIdDependency = cfg.id === 'ID' && detectedDependencies.length > 0 && !presentation.isStalledOrFlushed;
+
+          const cardClass = isFwdSourceStage
+            ? 'bg-[#F5F3FF]/45 border-[#C4B5FD]'
+            : hasIdDependency
+            ? 'bg-[#FFFBEB]/40 border-[#FCD34D]'
+            : presentation.cardTint;
+
           return (
             <div
               key={cfg.id}
-              className={`rounded-md border border-t-2 p-3 flex flex-col gap-1.5 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${cfg.topAccent} ${presentation.cardTint}`}
+              className={`rounded-md border border-t-2 p-3 flex flex-col gap-1.5 transition-colors shadow-[0_1px_2px_rgba(15,23,42,0.03)] ${cfg.topAccent} ${cardClass}`}
             >
               {/* Stage Header */}
               <div className="flex items-baseline justify-between gap-1">
@@ -199,7 +228,7 @@ export const HardwareStageCards: React.FC<HardwareStageCardsProps> = ({
                   {cfg.id}
                 </span>
                 <span className="text-[11px] text-[#64748B] truncate">
-                  {cfg.label}
+                  {isFwdSourceStage ? 'Fwd Source' : cfg.label}
                 </span>
               </div>
 
@@ -215,7 +244,7 @@ export const HardwareStageCards: React.FC<HardwareStageCardsProps> = ({
 
               {/* Technical Detail Line */}
               <div
-                className="font-mono-code text-[11px] text-[#64748B] truncate"
+                className="font-mono-code text-[11px] text-[#64748B] break-words line-clamp-2 leading-snug"
                 title={secondaryText}
               >
                 {secondaryText}
@@ -226,33 +255,114 @@ export const HardwareStageCards: React.FC<HardwareStageCardsProps> = ({
                 <span className={`text-[11px] truncate ${presentation.statusClass}`}>
                   {state.status || 'Idle'}
                 </span>
-                {state.extraBadge && (
+                {state.extraBadge ? (
                   <span className="text-[10px] font-mono-code font-medium text-[#6D28D9] shrink-0">
                     {state.extraBadge}
                   </span>
-                )}
+                ) : isFwdSourceStage ? (
+                  <span className="text-[10px] font-mono-code font-medium text-[#7C3AED] shrink-0">
+                    {'-> EX Fwd'}
+                  </span>
+                ) : null}
               </div>
             </div>
           );
         })}
       </div>
 
-      {/* Active Cycle Forwarding & Dependency Summary Strip */}
+      {/* Active Cycle Forwarding, Dependency & Interlock Strip */}
       {hasDatapathEvents && (
         <div
           id="cycle-datapath-events"
-          className="bg-white border border-[#E2E8F0] rounded-md px-3.5 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)]"
+          className="bg-white border border-[#E2E8F0] rounded-md px-3.5 py-2.5 flex flex-col gap-1.5 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.02)]"
         >
           {activeForwarding.length > 0 && (
-            <div className="flex items-center gap-1.5 font-mono-code text-[#6D28D9]">
-              <span className="font-sans font-semibold text-[#172033]">Forwarding:</span>
-              <span>{activeForwarding.join(' · ')}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-[#172033]">Forwarding Path:</span>
+              {forwardingControl ? (
+                <>
+                  <span className="px-1.5 py-0.5 rounded bg-[#F5F3FF] border border-[#DDD6FE] font-mono-code text-[11px] text-[#6D28D9]">
+                    FwdA={forwardingControl.forwardA}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#F5F3FF] border border-[#DDD6FE] font-mono-code text-[11px] text-[#6D28D9]">
+                    FwdB={forwardingControl.forwardB}
+                  </span>
+                  {forwardingControl.events.map((ev, idx) => (
+                    <span
+                      key={idx}
+                      className="px-2 py-0.5 rounded bg-[#7C3AED]/10 border border-[#C4B5FD] font-mono-code text-[11px] font-semibold text-[#5B21B6]"
+                    >
+                      {ev.label} ({ev.operand})
+                    </span>
+                  ))}
+                </>
+              ) : (
+                <span className="font-mono-code text-[#6D28D9]">{activeForwarding.join(' · ')}</span>
+              )}
             </div>
           )}
+
           {detectedDependencies.length > 0 && (
-            <div className="flex items-center gap-1.5 font-mono-code text-[#B45309]">
-              <span className="font-sans font-semibold text-[#172033]">ID Dependency:</span>
-              <span>{detectedDependencies.join(' · ')}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-[#172033]">RAW Dependencies (ID):</span>
+              {dependencyDetails.length > 0 ? (
+                dependencyDetails.map((dep, idx) => (
+                  <span
+                    key={idx}
+                    className={`px-2 py-0.5 rounded border font-mono-code text-[11px] font-medium ${
+                      dep.resolvedByForwarding
+                        ? 'bg-[#F5F3FF] border-[#DDD6FE] text-[#6D28D9]'
+                        : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
+                    }`}
+                  >
+                    x{dep.register} ({dep.operand} {'<-'} {dep.producerStage}
+                    {dep.isLoadProducer ? ' LW' : ''}:{' '}
+                    {dep.resolvedByForwarding ? 'forwarded' : 'stall'})
+                  </span>
+                ))
+              ) : (
+                <span className="font-mono-code text-[#B45309]">{detectedDependencies.join(' · ')}</span>
+              )}
+            </div>
+          )}
+
+          {stallInfo?.stalled && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-[#B45309]">Pipeline Interlock:</span>
+              <span className="px-2 py-0.5 rounded bg-[#FFFBEB] border border-[#FDE68A] font-mono-code text-[11px] text-[#92400E]">
+                {stallInfo.stallType === 'load-use' ? 'Load-Use Stall' : 'RAW Stall'} · IF/ID &amp; PC held
+                {stallInfo.bubbleInserted ? ' · NOP bubble inserted into ID/EX' : ''}
+              </span>
+            </div>
+          )}
+
+          {branchPredictionFetch && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-[#1D4ED8]">Branch Fetch Pred:</span>
+              <span className="px-2 py-0.5 rounded bg-[#EFF6FF] border border-[#BFDBFE] font-mono-code text-[11px] text-[#1D4ED8]">
+                {branchPredictionFetch.predictedTaken ? 'Predicted Taken' : 'Predicted Not Taken'} ·{' '}
+                {branchPredictionFetch.stateLabelAtFetch} {'->'} 0x
+                {(branchPredictionFetch.predictedNextPc >>> 0).toString(16).toUpperCase().padStart(8, '0')}
+              </span>
+            </div>
+          )}
+
+          {branchResolution && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-[#172033]">Branch Resolution (EX):</span>
+              <span
+                className={`px-2 py-0.5 rounded border font-mono-code text-[11px] font-semibold ${
+                  branchResolution.correct
+                    ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#15803D]'
+                    : 'bg-[#FEF2F2] border-[#FECACA] text-[#DC2626]'
+                }`}
+              >
+                {branchResolution.instText} · Pred {branchResolution.predictedTaken ? 'T' : 'NT'} / Actual{' '}
+                {branchResolution.actualTaken ? 'T' : 'NT'} ·{' '}
+                {branchResolution.correct
+                  ? 'Correct Prediction'
+                  : `Mispredicted (${branchResolution.flushedInstructions} flushed)`}
+              </span>
             </div>
           )}
         </div>

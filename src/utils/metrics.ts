@@ -17,6 +17,16 @@ export interface PipelineMetrics {
   flushedSlots: number;
   /** Number of operand forwarding bypass operations executed in the EX stage. */
   forwardingOps: number;
+  /** Total resolved conditional branch instructions executed. */
+  totalBranches: number;
+  /** Number of branches whose predicted direction matched the actual outcome. */
+  correctPredictions: number;
+  /** Number of branches whose predicted direction did not match the actual outcome. */
+  mispredictions: number;
+  /** Branch prediction accuracy (%) = (correctPredictions / totalBranches) * 100 (null if 0 branches). */
+  branchAccuracyPercent: number | null;
+  /** Wasted pipeline cycles incurred due to branch mispredictions. */
+  branchPenaltyCycles: number;
   /** Number of active (non-idle, non-stalled, non-bubble, non-flushed) stage-cycles across all 5 stages. */
   activeStageCycles: number;
   /** Total available stage-cycles across the 5-stage pipeline (5 * totalSimulatedCycles). */
@@ -204,6 +214,10 @@ export function computePipelineMetrics(
   let stallCycles = 0;
   let flushedSlots = 0;
   let forwardingOps = 0;
+  let totalBranches = 0;
+  let correctPredictions = 0;
+  let mispredictions = 0;
+  let branchPenaltyCycles = 0;
   let activeStageCycles = 0;
 
   const clampedCycle = totalSimulatedCycles > 0
@@ -237,6 +251,17 @@ export function computePipelineMetrics(
       forwardingOps += 1;
     }
 
+    // 3b. Branch prediction outcome counting from EX-stage branch resolution events
+    if (hwState?.branchResolution) {
+      totalBranches += 1;
+      if (hwState.branchResolution.correct) {
+        correctPredictions += 1;
+      } else {
+        mispredictions += 1;
+        branchPenaltyCycles += hwState.branchResolution.penaltyCycles;
+      }
+    }
+
     // 4. Flushed slot counting & active stage-cycles across all 5 stages
     for (const stage of PIPELINE_STAGES) {
       const cell = normalizeText(entry[stage]);
@@ -259,6 +284,8 @@ export function computePipelineMetrics(
       : null;
   const stageUtilizationPercent =
     totalStageCycles > 0 ? (activeStageCycles / totalStageCycles) * 100 : null;
+  const branchAccuracyPercent =
+    totalBranches > 0 ? (correctPredictions / totalBranches) * 100 : null;
 
   return {
     totalSimulatedCycles,
@@ -269,6 +296,11 @@ export function computePipelineMetrics(
     stallCycles,
     flushedSlots,
     forwardingOps,
+    totalBranches,
+    correctPredictions,
+    mispredictions,
+    branchAccuracyPercent,
+    branchPenaltyCycles,
     activeStageCycles,
     totalStageCycles,
     stageUtilizationPercent,

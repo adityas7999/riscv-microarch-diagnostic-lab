@@ -162,9 +162,26 @@ export const RegisterFileDrawer: React.FC<RegisterFileDrawerProps> = ({
                 [DEP] ID RAW: {currentHardwareState.detectedDependencies.join(', ')}
               </div>
             )}
+            {currentHardwareState?.forwardingControl &&
+              (currentHardwareState.forwardingControl.forwardA !== 'NONE' ||
+                currentHardwareState.forwardingControl.forwardB !== 'NONE') && (
+                <div className="text-[#6D28D9] font-medium">
+                  [MUX] ForwardA={currentHardwareState.forwardingControl.forwardA}, ForwardB={currentHardwareState.forwardingControl.forwardB}
+                </div>
+              )}
             {currentHardwareState?.activeForwarding && currentHardwareState.activeForwarding.length > 0 && (
               <div className="text-[#7C3AED] font-semibold">
                 [FWD] Active: {currentHardwareState.activeForwarding.join(', ')}
+              </div>
+            )}
+            {currentHardwareState?.branchPredictionFetch && (
+              <div className="text-[#1D4ED8]">
+                [BR-PRED] IF: {currentHardwareState.branchPredictionFetch.predictedTaken ? 'Taken' : 'Not Taken'} ({currentHardwareState.branchPredictionFetch.stateLabelAtFetch})
+              </div>
+            )}
+            {currentHardwareState?.branchResolution && (
+              <div className={currentHardwareState.branchResolution.correct ? 'text-[#15803D] font-semibold' : 'text-[#DC2626] font-semibold'}>
+                [BR-RES] EX: {currentHardwareState.branchResolution.instText} | Pred={currentHardwareState.branchResolution.predictedTaken ? 'T' : 'NT'}, Actual={currentHardwareState.branchResolution.actualTaken ? 'T' : 'NT'} ({currentHardwareState.branchResolution.correct ? 'HIT' : 'MISS'})
               </div>
             )}
           </div>

@@ -59,6 +59,68 @@ export interface DetectedDependency {
 
 export type HazardType = 'none' | 'raw-stall' | 'load-use';
 
+export type BranchPredictionStrategy =
+  | 'always-not-taken'
+  | 'always-taken'
+  | '1-bit'
+  | '2-bit';
+
+export type OneBitPredictorState = 'NOT_TAKEN' | 'TAKEN';
+
+export type TwoBitPredictorState =
+  | 'STRONGLY_NOT_TAKEN'
+  | 'WEAKLY_NOT_TAKEN'
+  | 'WEAKLY_TAKEN'
+  | 'STRONGLY_TAKEN';
+
+export type BranchPredictorInitialState = OneBitPredictorState | TwoBitPredictorState;
+
+export interface BranchFetchPrediction {
+  branchPc: number;
+  predictedTaken: boolean;
+  predictedTargetPc: number;
+  fallThroughPc: number;
+  predictedNextPc: number;
+  strategy: BranchPredictionStrategy;
+  stateAtFetch: string;
+  stateLabelAtFetch: string;
+}
+
+export interface BranchPredictorTableEntry {
+  pc: number;
+  pcHex: string;
+  instText?: string;
+  strategy: BranchPredictionStrategy;
+  state: string;
+  stateLabel: string;
+  predictedTaken: boolean;
+  executions: number;
+  correctCount: number;
+  mispredictCount: number;
+  lastActualTaken: boolean | null;
+}
+
+export interface BranchResolutionEvent {
+  branchPc: number;
+  branchPcHex: string;
+  instText: string;
+  strategy: BranchPredictionStrategy;
+  predictedTaken: boolean;
+  actualTaken: boolean;
+  correct: boolean;
+  rs1: number;
+  rs2: number;
+  rs1Val: number;
+  rs2Val: number;
+  comparison: string;
+  stateBefore: string;
+  stateAfter: string;
+  predictedNextPc: number;
+  actualNextPc: number;
+  flushedInstructions: number;
+  penaltyCycles: number;
+}
+
 export interface HazardDetectionResult {
   shouldStall: boolean;
   hazardType: HazardType;
@@ -130,6 +192,7 @@ export interface IFIDRegister {
   kind: SlotKind;
   dynamicId: number | null;
   inst: ParsedInstruction | null;
+  branchPrediction?: BranchFetchPrediction;
   note?: string;
 }
 
@@ -137,9 +200,11 @@ export interface IFIDRegister {
 export interface IDEXRegister {
   kind: SlotKind;
   dynamicId: number | null;
+  bubbleId?: number | null;
   decoded: DecodedInstruction | null;
   rs1Val: number;
   rs2Val: number;
+  branchPrediction?: BranchFetchPrediction;
   note?: string;
 }
 
@@ -147,6 +212,7 @@ export interface IDEXRegister {
 export interface EXMEMRegister {
   kind: SlotKind;
   dynamicId: number | null;
+  bubbleId?: number | null;
   decoded: DecodedInstruction | null;
   aluResult: number;
   rs2Val: number;
@@ -159,6 +225,7 @@ export interface EXMEMRegister {
 export interface MEMWBRegister {
   kind: SlotKind;
   dynamicId: number | null;
+  bubbleId?: number | null;
   decoded: DecodedInstruction | null;
   aluResult: number;
   memData: number;
@@ -181,11 +248,16 @@ export interface EnginePerformanceCounters {
   stalls: number;
   flushes: number;
   forwardingOps: number;
+  totalBranches: number;
+  correctPredictions: number;
+  mispredictions: number;
+  branchPenaltyCycles: number;
 }
 
 export interface StageTraceSnapshot {
   kind: SlotKind | 'stall';
   dynamicId: number | null;
+  bubbleId?: number | null;
   pc: number | null;
   instText: string;
   status: string;
@@ -213,6 +285,9 @@ export interface CycleRecord {
   detectedDependencies: DetectedDependency[];
   forwardingDecision: ForwardingDecision | null;
   activeForwarding: string[];
+  branchPredictionFetch: BranchFetchPrediction | null;
+  branchResolution: BranchResolutionEvent | null;
+  branchPredictorTable: BranchPredictorTableEntry[];
   retiredThisCycle: boolean;
   retiredInstructionText: string | null;
   registers: Record<string, number>;
@@ -227,6 +302,10 @@ export interface PipelineConfig {
   maxCycles?: number;
   /** Enable EX/MEM -> EX and MEM/WB -> EX hardware data forwarding paths (default false). */
   forwardingEnabled?: boolean;
+  /** Branch prediction strategy (default 'always-not-taken'). */
+  branchPredictionStrategy?: BranchPredictionStrategy;
+  /** Initial state for dynamic 1-bit or 2-bit branch predictors. */
+  branchPredictorInitialState?: BranchPredictorInitialState;
   /** Optional initial register values (x0 is always forced to 0). */
   initialRegisters?: Record<number | string, number>;
   /** Optional initial word-aligned data memory values (keyed by byte address). */
@@ -237,12 +316,15 @@ export interface SimulationResult {
   ok: boolean;
   status: ExecutionStatus;
   forwardingEnabled: boolean;
+  branchPredictionStrategy: BranchPredictionStrategy;
+  branchPredictorInitialState: BranchPredictorInitialState;
   errors: ParseError[];
   runtimeError?: string;
   instructions: ParsedInstruction[];
   cycles: CycleRecord[];
   finalRegisters: Record<string, number>;
   finalMemory: Record<number, number>;
+  finalPredictorTable: BranchPredictorTableEntry[];
   counters: EnginePerformanceCounters;
   matrixRows: InstructionMatrixRow[];
 }

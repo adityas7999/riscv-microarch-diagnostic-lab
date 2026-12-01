@@ -118,14 +118,20 @@ export const PipelineLegend: React.FC<PipelineLegendProps> = ({
           Hazard Signals
         </div>
         <div className="flex items-center gap-2.5 text-xs text-[#334155]">
-          <span className="w-7 h-5 rounded bg-[#F8FAFC] text-[#64748B] border border-dashed border-[#CBD5E1] flex items-center justify-center font-mono-code text-[10px] shrink-0">
-            --
+          <span className="w-7 h-5 rounded bg-[#FFFBEB] text-[#B45309] border border-dashed border-[#F59E0B] flex items-center justify-center font-mono-code text-[10px] font-semibold shrink-0">
+            STL
           </span>
-          <span>Pipeline Stall / Bubble</span>
+          <span>Stalled Instruction (Interlock)</span>
+        </div>
+        <div className="flex items-center gap-2.5 text-xs text-[#334155]">
+          <span className="w-7 h-5 rounded bg-[#F8FAFC] text-[#64748B] border border-dashed border-[#CBD5E1] flex items-center justify-center font-mono-code text-[10px] shrink-0">
+            NOP
+          </span>
+          <span>Inserted Bubble (NOP)</span>
         </div>
         <div className="flex items-center gap-2.5 text-xs text-[#334155]">
           <span className="w-7 h-5 rounded bg-[#F5F3FF] border border-[#DDD6FE] flex items-center justify-center shrink-0">
-            <span className="w-2 h-2 rounded-full bg-[#7C3AED]" />
+            <span className="w-2.5 h-2.5 rounded-full bg-[#7C3AED]" />
           </span>
           <span>Forwarding Path Active</span>
         </div>

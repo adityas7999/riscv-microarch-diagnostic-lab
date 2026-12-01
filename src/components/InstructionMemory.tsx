@@ -3,6 +3,101 @@ import { Copy, Check, Pencil, Play, Eye, AlertCircle } from 'lucide-react';
 import { Scenario } from '../types';
 import { ParseError, SUPPORTED_OPCODES } from '../simulator/types';
 
+export const PROMPT4_TEST_PRESETS: Array<{ id: string; label: string; code: string }> = [
+  {
+    id: 'immediate-raw',
+    label: '1. Immediate Arithmetic RAW',
+    code: `# Immediate RAW dependency (EX/MEM -> EX)
+ADDI x3, x0, 5
+ADDI x1, x0, 10
+ADD x2, x1, x3`,
+  },
+  {
+    id: 'one-gap-raw',
+    label: '2. 1-Instruction Gap RAW',
+    code: `# Dependency with 1 independent instruction in between (MEM/WB -> EX)
+ADDI x1, x0, 10
+ADDI x3, x0, 5
+ADD x2, x1, x3`,
+  },
+  {
+    id: 'multi-gap-raw',
+    label: '3. Multiple Independent Gap',
+    code: `# Dependency resolved via WB write-before-read (0 stalls/fwd)
+ADDI x1, x0, 10
+ADDI x3, x0, 5
+ADDI x4, x0, 20
+ADDI x5, x0, 30
+ADD x2, x1, x3`,
+  },
+  {
+    id: 'load-use-raw',
+    label: '4. Load-Use Dependency',
+    code: `# Load-use hazard: 1 mandatory stall even with forwarding
+ADDI x10, x0, 42
+ADDI x4, x0, 7
+SW x10, 0(x0)
+LW x1, 0(x0)
+ADD x3, x1, x4`,
+  },
+  {
+    id: 'multi-write-rd',
+    label: '5. Multi-Write Same rd (Priority)',
+    code: `# Multiple writes to x1: newest value (25) must forward from EX/MEM
+ADDI x3, x0, 5
+ADDI x1, x0, 10
+ADDI x1, x0, 25
+ADD x2, x1, x3`,
+  },
+  {
+    id: 'x0-dependency',
+    label: '6. x0 Hardwired Zero Dependency',
+    code: `# Writes to x0 are ignored; x0 never triggers stalls or forwarding
+ADDI x2, x0, 7
+ADDI x0, x0, 50
+ADD x1, x0, x2`,
+  },
+  {
+    id: 'branch-taken-example',
+    label: '7. Branch Taken (Explicit Init)',
+    code: `# Branch Taken Example (explicit register initialization)
+ADDI x1, x0, 5
+ADDI x2, x0, 5
+BEQ x1, x2, target
+ADDI x3, x0, 1
+ADDI x4, x0, 2
+target:
+ADDI x5, x0, 20`,
+  },
+  {
+    id: 'branch-not-taken-example',
+    label: '8. Branch Not Taken (Explicit Init)',
+    code: `# Branch Not Taken Example (explicit register initialization)
+ADDI x1, x0, 5
+ADDI x2, x0, 8
+BEQ x1, x2, skip
+ADDI x3, x0, 11
+ADDI x4, x0, 22
+skip:
+ADD x5, x3, x4`,
+  },
+  {
+    id: 'loop-branch-experiment',
+    label: '9. Loop Branch Prediction Experiment',
+    code: `# Repetitive Loop Branch Experiment (3x3 Nested Loop)
+ADDI x1, x0, 3
+ADDI x3, x0, 0
+outer:
+ADDI x2, x0, 3
+inner:
+ADDI x3, x3, 1
+ADDI x2, x2, -1
+BNE x2, x0, inner
+ADDI x1, x1, -1
+BNE x1, x0, outer`,
+  },
+];
+
 interface InstructionMemoryProps {
   scenario: Scenario;
   currentCycle: number;
@@ -15,6 +110,7 @@ interface InstructionMemoryProps {
   onStartEdit: () => void;
   onCancelEdit: () => void;
   onChangeDraft: (code: string) => void;
+  onSelectPreset?: (code: string) => void;
   onAssembleAndSimulate: () => void;
 }
 
@@ -30,6 +126,7 @@ export const InstructionMemory: React.FC<InstructionMemoryProps> = ({
   onStartEdit,
   onCancelEdit,
   onChangeDraft,
+  onSelectPreset,
   onAssembleAndSimulate,
 }) => {
   const [copied, setCopied] = useState(false);
@@ -44,9 +141,25 @@ export const InstructionMemory: React.FC<InstructionMemoryProps> = ({
 
   // Get current active instruction text in IF / ID / EX
   const currentStageState = scenario.hardwareStagesPerCycle?.[currentCycle];
-  const activeIFText = (currentStageState?.IF?.instText || '').toLowerCase();
-  const activeIDText = (currentStageState?.ID?.instText || '').toLowerCase();
-  const activeEXText = (currentStageState?.EX?.instText || '').toLowerCase();
+  const normalizeStageInst = (raw?: string): string =>
+    (raw || '')
+      .replace(/\s*\(fwd[^)]*\)/gi, '')
+      .replace(/\s*\((?:Taken|Not Taken|Freeze|Hold)\)/gi, '')
+      .replace(/\s*\[[^\]]*\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  const activeIFText = normalizeStageInst(currentStageState?.IF?.instText);
+  const activeIDText = normalizeStageInst(currentStageState?.ID?.instText);
+  const activeEXText = normalizeStageInst(currentStageState?.EX?.instText);
+
+  const matchesActiveStage = (lineInst: string, stageInst: string): boolean => {
+    if (!lineInst || !stageInst) return false;
+    if (lineInst === stageInst) return true;
+    // Handle predefined scenario shorthand like "BEQ (Taken)" -> "beq"
+    if (!stageInst.includes(' ') && lineInst.startsWith(`${stageInst} `)) return true;
+    return false;
+  };
 
   const lines = displayedCode.split('\n');
 
@@ -154,9 +267,81 @@ export const InstructionMemory: React.FC<InstructionMemoryProps> = ({
         </div>
       </div>
 
+      {/* Forwarding Configuration Bar */}
+      <div className="px-4 py-2 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-[#475569]">
+          Data Forwarding
+        </span>
+        <div
+          id="editor-forwarding-toggle"
+          className="inline-flex rounded-md border border-[#E2E8F0] bg-white p-0.5 gap-0.5"
+          role="group"
+          aria-label="Pipeline Forwarding Configuration"
+        >
+          <button
+            id="btn-fwd-disabled"
+            type="button"
+            onClick={() => onChangeForwarding(false)}
+            aria-pressed={!forwardingEnabled}
+            className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              !forwardingEnabled
+                ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A] font-semibold'
+                : 'text-[#64748B] hover:text-[#172033] border border-transparent'
+            }`}
+          >
+            Forwarding Disabled
+          </button>
+          <button
+            id="btn-fwd-enabled"
+            type="button"
+            onClick={() => onChangeForwarding(true)}
+            aria-pressed={forwardingEnabled}
+            className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              forwardingEnabled
+                ? 'bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE] font-semibold'
+                : 'text-[#64748B] hover:text-[#172033] border border-transparent'
+            }`}
+          >
+            Forwarding Enabled
+          </button>
+        </div>
+      </div>
+
       {/* Editable Code Input OR Syntax-Highlighted Live Trace View */}
       {isEditing ? (
         <div className="flex flex-col bg-[#F8FAFC]">
+          {/* Hazard Test Case Quick-Load */}
+          <div className="px-3.5 py-2 border-b border-[#E2E8F0] bg-white flex items-center justify-between gap-2">
+            <label htmlFor="hazard-preset-select" className="text-[11px] font-medium text-[#64748B] whitespace-nowrap">
+              Load Test:
+            </label>
+            <select
+              id="hazard-preset-select"
+              defaultValue=""
+              onChange={(e) => {
+                const preset = PROMPT4_TEST_PRESETS.find((p) => p.id === e.target.value);
+                if (preset) {
+                  if (onSelectPreset) {
+                    onSelectPreset(preset.code);
+                  } else {
+                    onChangeDraft(preset.code);
+                  }
+                }
+                e.target.value = '';
+              }}
+              className="flex-1 min-w-0 bg-[#F8FAFC] border border-[#E2E8F0] rounded px-2 py-1 text-[11px] text-[#172033] outline-none focus:border-[#2563EB] cursor-pointer"
+            >
+              <option value="" disabled>
+                Select hazard test case...
+              </option>
+              {PROMPT4_TEST_PRESETS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="flex font-mono-code text-xs sm:text-[13px] min-h-[200px] max-h-[280px] overflow-y-auto">
             {/* Line Number Gutter */}
             <div className="py-3 pl-3 pr-2.5 text-[#94A3B8] select-none text-right border-r border-[#E2E8F0] bg-[#F1F5F9]/60 flex flex-col min-w-[36px]">
@@ -213,11 +398,24 @@ export const InstructionMemory: React.FC<InstructionMemoryProps> = ({
           {/* Code Lines */}
           <div className="flex flex-col gap-1 flex-1 overflow-x-auto whitespace-pre">
             {lines.map((line, idx) => {
-              const codeWithoutComment = line.split('#')[0].split('//')[0].trim().toLowerCase();
+              const codeWithoutComment = line
+                .split('#')[0]
+                .split('//')[0]
+                .replace(/^[A-Za-z_][A-Za-z0-9_]*\s*:\s*/, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
               const isMatchable = codeWithoutComment.length > 0 && !codeWithoutComment.endsWith(':');
-              const isIF = isMatchable && activeIFText.includes(codeWithoutComment);
-              const isID = isMatchable && activeIDText.includes(codeWithoutComment);
-              const isEX = isMatchable && activeEXText.includes(codeWithoutComment);
+              const isIF = isMatchable && matchesActiveStage(codeWithoutComment, activeIFText);
+              const isID = isMatchable && matchesActiveStage(codeWithoutComment, activeIDText);
+              const isEX = isMatchable && matchesActiveStage(codeWithoutComment, activeEXText);
+
+              const isIDStalled =
+                isID &&
+                ((currentStageState?.ID?.status || '').toLowerCase().includes('hazard') ||
+                  (currentStageState?.ID?.status || '').toLowerCase().includes('stall'));
+              const isEXForwarding =
+                isEX && (currentStageState?.activeForwarding?.length ?? 0) > 0;
 
               let rowBg = 'px-1.5';
               let stageTag = null;
@@ -229,11 +427,25 @@ export const InstructionMemory: React.FC<InstructionMemoryProps> = ({
                     IF
                   </span>
                 );
+              } else if (isIDStalled) {
+                rowBg = 'bg-[#FFFBEB] ring-1 ring-inset ring-[#F59E0B] px-1.5 rounded';
+                stageTag = (
+                  <span className="text-[10px] font-semibold text-[#B45309] ml-2 font-mono-code shrink-0">
+                    STALL
+                  </span>
+                );
               } else if (isID) {
                 rowBg = 'bg-[#F0FDF4] ring-1 ring-inset ring-[#BBF7D0] px-1.5 rounded';
                 stageTag = (
                   <span className="text-[10px] font-semibold text-[#15803D] ml-2 font-mono-code shrink-0">
                     ID
+                  </span>
+                );
+              } else if (isEXForwarding) {
+                rowBg = 'bg-[#F5F3FF] ring-1 ring-inset ring-[#C4B5FD] px-1.5 rounded';
+                stageTag = (
+                  <span className="text-[10px] font-semibold text-[#6D28D9] ml-2 font-mono-code shrink-0">
+                    EX·FWD
                   </span>
                 );
               } else if (isEX) {
